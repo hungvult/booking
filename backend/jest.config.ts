@@ -14,14 +14,26 @@ const config: Config = {
   moduleFileExtensions: ["js", "json", "ts"],
   rootDir: ".",
   testRegex: ".*\\.spec\\.ts$",
+  extensionsToTreatAsEsm: [".ts"],
+  setupFiles: ["reflect-metadata"],
   transform: {
-    "^.+\\.(t|j)s$": "ts-jest",
+    "^.+\\.ts$": [
+      "ts-jest",
+      {
+        useESM: true,
+        tsconfig: {
+          module: "esnext",
+          moduleResolution: "bundler",
+        },
+      },
+    ],
   },
   moduleNameMapper: pathsToModuleNameMapper(paths, { prefix: "<rootDir>/" }),
   collectCoverageFrom: [
-    "src/**/*.(t|j)s",
-    "libs/**/*.(t|j)s",
-    "apps/**/*.(t|j)s",
+    "src/**/*.ts",
+    "!src/main.ts",
+    "!src/**/*.module.ts",
+    "!src/**/*.spec.ts",
   ],
   coverageDirectory: "./coverage",
   testEnvironment: "node",
