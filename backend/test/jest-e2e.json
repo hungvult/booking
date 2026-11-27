@@ -4,7 +4,7 @@
   "testEnvironment": "node",
   "testRegex": "\\.e2e-spec\\.ts$",
   "extensionsToTreatAsEsm": [".ts"],
-  "setupFiles": ["reflect-metadata"],
+  "setupFiles": ["<rootDir>/setup-e2e.ts"],
   "transform": {
     "^.+\\.ts$": [
       "ts-jest",
