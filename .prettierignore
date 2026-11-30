@@ -1,0 +1,31 @@
+# Dependencies
+node_modules
+
+# Build output & caches
+dist
+dist-ssr
+build
+.vite
+.turbo
+*.tsbuildinfo
+
+# Coverage & test artifacts
+coverage
+.nyc_output
+
+# Generated & lockfiles
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+.prisma
+*.min.js
+*.min.css
+
+# Environment, logs & scratch/temp directories
+.env
+.env.*
+tmp
+.tmp
+.temp
+logs
+*.log
