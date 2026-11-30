@@ -1,0 +1,28 @@
+# Dependencies
+/node_modules
+
+# Build, Vite & type cache
+/dist
+/dist-ssr
+/.vite
+*.tsbuildinfo
+
+# Tests & coverage
+/coverage
+
+# Environment & logs
+.env
+.env.*
+*.local
+/logs
+*.log
+
+# VCS & docs
+/.git
+.gitignore
+README.md
+
+# IDE, OS & temp
+/.idea
+/.vscode
+.DS_Store
