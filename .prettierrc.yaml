@@ -1,2 +1,10 @@
-# Enforce Prettier default formatting over IDE overrides.
-{}
+# Enforce Prettier defaults for code; wrap Markdown lines at 80 chars.
+overrides:
+  - files: "*.md"
+    options:
+      proseWrap: always
+      printWidth: 80
+      tabWidth: 2
+      useTabs: false
+      endOfLine: lf
+      embeddedLanguageFormatting: auto
