@@ -15,7 +15,7 @@ const config: Config = {
   rootDir: ".",
   testRegex: ".*\\.spec\\.ts$",
   extensionsToTreatAsEsm: [".ts"],
-  setupFiles: ["reflect-metadata"],
+  setupFiles: ["<rootDir>/test/setup-unit.ts"],
   transform: {
     "^.+\\.ts$": [
       "ts-jest",
@@ -35,6 +35,14 @@ const config: Config = {
     "!src/**/*.module.ts",
     "!src/**/*.spec.ts",
   ],
+  coverageThreshold: {
+    global: {
+      statements: 60,
+      branches: 60,
+      functions: 60,
+      lines: 60,
+    },
+  },
   coverageDirectory: "./coverage",
   testEnvironment: "node",
 };
