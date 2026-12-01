@@ -122,6 +122,27 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const statusCode = exception.getStatus();
     const fallbackError = STATUS_CODES[statusCode] ?? "Error";
     const rawResponse = exception.getResponse();
+    const hasExplicitCode =
+      isPlainObject(rawResponse) && Boolean(nonEmptyString(rawResponse.code));
+
+    if (statusCode >= HttpStatus.INTERNAL_SERVER_ERROR && !hasExplicitCode) {
+      const causeSummary =
+        "cause" in exception && exception.cause !== undefined
+          ? `; cause: ${formatSanitizedError(exception.cause, true)}`
+          : "";
+      this.logger.error(
+        `Unhandled HTTP ${statusCode} on ${path}: ${formatSanitizedError(exception, true)}${causeSummary}`,
+      );
+      return {
+        statusCode,
+        error: fallbackError,
+        code: toUpperSnakeCode(fallbackError),
+        message: "Internal server error",
+        details: [],
+        timestamp,
+        path,
+      };
+    }
 
     if (typeof rawResponse === "string") {
       return {

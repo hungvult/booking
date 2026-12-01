@@ -31,4 +31,28 @@ describe("error.util", () => {
       "postgresql://***@h/db",
     );
   });
+
+  it("masks password= and pwd= query/DSN parameters case-insensitively without altering passwordHash= or path @", () => {
+    expect(
+      redactUriCredentials(
+        "connect https://db.local:5432/app?sslmode=require&password=s3cr3t@1&Password=UPPER&pwd=abc#frag",
+      ),
+    ).toBe(
+      "connect https://db.local:5432/app?sslmode=require&password=***&Password=***&pwd=***#frag",
+    );
+
+    expect(
+      redactUriCredentials(
+        "postgresql://u:p@h/db?password=a@b@c&pwd='my secret'&Password=\"abc;def\"",
+      ),
+    ).toBe("postgresql://***@h/db?password=***&pwd=***&Password=***");
+
+    expect(
+      redactUriCredentials(
+        "host=localhost pwd=inline_secret dbname=app passwordHash=kept https://docs.example.com/@me",
+      ),
+    ).toBe(
+      "host=localhost pwd=*** dbname=app passwordHash=kept https://docs.example.com/@me",
+    );
+  });
 });
