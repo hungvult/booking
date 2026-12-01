@@ -129,4 +129,33 @@ describe("validateEnv", () => {
       }),
     ).toThrow(/NODE_ENV[\s\S]*; [\s\S]*PORT[\s\S]*; [\s\S]*DATABASE_URL/);
   });
+
+  it("preserves trimmed JWT_ACCESS_SECRET when provided and omits blank strings", () => {
+    const withSecret = validateEnv({
+      DATABASE_URL: validDatabaseUrl,
+      JWT_ACCESS_SECRET: "  my-access-secret  ",
+    });
+    expect(withSecret.JWT_ACCESS_SECRET).toBe("my-access-secret");
+
+    const blankSecret = validateEnv({
+      DATABASE_URL: validDatabaseUrl,
+      JWT_ACCESS_SECRET: "   ",
+    });
+    expect(blankSecret.JWT_ACCESS_SECRET).toBeUndefined();
+    expect("JWT_ACCESS_SECRET" in blankSecret).toBe(false);
+    expect(Object.keys(blankSecret).sort()).toEqual([
+      "DATABASE_URL",
+      "NODE_ENV",
+      "PORT",
+    ]);
+  });
+
+  it("rejects non-string JWT_ACCESS_SECRET", () => {
+    expect(() =>
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        JWT_ACCESS_SECRET: 12345,
+      }),
+    ).toThrow(/JWT_ACCESS_SECRET/);
+  });
 });

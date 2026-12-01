@@ -2,6 +2,8 @@ import { Expose, plainToInstance, Transform } from "class-transformer";
 import {
   IsEnum,
   IsInt,
+  IsOptional,
+  IsString,
   Max,
   Min,
   Validate,
@@ -79,6 +81,16 @@ export class EnvConfig {
   @Expose()
   @Validate(IsPostgresUrlConstraint)
   DATABASE_URL!: string;
+
+  @Expose()
+  @Transform(({ value }: { value: unknown }) => {
+    if (typeof value !== "string") return value;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  })
+  @IsOptional()
+  @IsString()
+  JWT_ACCESS_SECRET?: string;
 }
 
 export function validateEnv(config: Record<string, unknown>): EnvConfig {
@@ -96,6 +108,10 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
       .flatMap((error) => Object.values(error.constraints ?? {}))
       .join("; ");
     throw new Error(`Invalid environment configuration: ${messages}`);
+  }
+
+  if (validatedConfig.JWT_ACCESS_SECRET === undefined) {
+    delete validatedConfig.JWT_ACCESS_SECRET;
   }
 
   return validatedConfig;
