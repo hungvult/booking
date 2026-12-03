@@ -196,7 +196,9 @@ export class AuthService {
       },
     });
 
-    // HERE
+    // Always run bcrypt.compare (using a dummy cost-11 hash on missing users)
+    // before checking isActive so response timing cannot enumerate emails and
+    // unauthenticated wrong-password probes cannot reveal inactive accounts.
     const passwordMatch = await bcrypt.compare(
       dto.password,
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
