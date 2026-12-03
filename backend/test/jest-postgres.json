@@ -1,0 +1,20 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": ".",
+  "testEnvironment": "node",
+  "testRegex": "\\.pg-spec\\.ts$",
+  "extensionsToTreatAsEsm": [".ts"],
+  "setupFiles": ["<rootDir>/setup-postgres.ts"],
+  "transform": {
+    "^.+\\.ts$": [
+      "ts-jest",
+      {
+        "useESM": true,
+        "tsconfig": {
+          "module": "esnext",
+          "moduleResolution": "bundler"
+        }
+      }
+    ]
+  }
+}

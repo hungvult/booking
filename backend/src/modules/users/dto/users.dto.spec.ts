@@ -63,6 +63,12 @@ describe("Users DTOs", () => {
         limit: 50,
       });
 
+      const activeString = await pipe.transform(
+        { isActive: "true" },
+        { type: "query", metatype: ListUsersQueryDto },
+      );
+      expect(activeString.isActive).toBe(true);
+
       const activeBool = await pipe.transform(
         { isActive: true, page: 2, limit: 25 },
         { type: "query", metatype: ListUsersQueryDto },
@@ -79,6 +85,10 @@ describe("Users DTOs", () => {
         { page: "0" },
         { page: "-1" },
         { page: "1000001" },
+        { page: "99999999999999999999" },
+        { page: "+1" },
+        { page: "1e2" },
+        { page: " 1 " },
         { page: "1.5" },
         { page: "1px" },
         { page: "" },
@@ -86,6 +96,8 @@ describe("Users DTOs", () => {
         { limit: null },
         { page: ["1", "2"] },
         { isActive: "1" },
+        { isActive: "TRUE" },
+        { isActive: "False" },
         { isActive: "yes" },
         { isActive: "" },
         { isActive: null },
@@ -121,6 +133,7 @@ describe("Users DTOs", () => {
 
       for (const badRoleBody of [
         {},
+        { role: null },
         { role: "SUPERADMIN" },
         { role: Role.STAFF, extra: true },
       ]) {
@@ -134,6 +147,7 @@ describe("Users DTOs", () => {
 
       for (const badStatusBody of [
         {},
+        { isActive: null },
         { isActive: "false" },
         { isActive: 1 },
         { isActive: true, extra: "bad" },
@@ -172,7 +186,7 @@ describe("Users DTOs", () => {
 
         const schemas = doc.components?.schemas as Record<
           string,
-          { properties?: Record<string, unknown> }
+          { properties?: Record<string, { type?: string }> }
         >;
 
         expect(Object.keys(schemas?.UserAccountDto?.properties ?? {})).toEqual(
@@ -208,6 +222,11 @@ describe("Users DTOs", () => {
         ).toEqual(
           expect.arrayContaining(["total", "page", "limit", "totalPages"]),
         );
+        for (const intField of ["total", "page", "limit", "totalPages"]) {
+          expect(schemas?.PaginationMetaDto?.properties?.[intField]?.type).toBe(
+            "integer",
+          );
+        }
         expect(
           Object.keys(schemas?.PaginatedUsersResponseDto?.properties ?? {}),
         ).toEqual(expect.arrayContaining(["data", "meta"]));

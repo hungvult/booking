@@ -30,7 +30,7 @@ export class ListUsersQueryDto {
   isActive?: boolean;
 
   @ApiPropertyOptional({
-    type: Number,
+    type: "integer",
     default: DEFAULT_USERS_PAGE,
     minimum: 1,
     maximum: MAX_USERS_PAGE,
@@ -42,7 +42,7 @@ export class ListUsersQueryDto {
   page: number = DEFAULT_USERS_PAGE;
 
   @ApiPropertyOptional({
-    type: Number,
+    type: "integer",
     default: DEFAULT_USERS_LIMIT,
     minimum: 1,
     maximum: MAX_USERS_LIMIT,

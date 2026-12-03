@@ -206,12 +206,34 @@ describe("UsersService", () => {
       });
 
       await expect(
-        service.updateUserRole(ADMIN_ID, { role: Role.STAFF }),
+        service.updateUserRole(ADMIN_ID.toUpperCase(), { role: Role.STAFF }),
       ).rejects.toMatchObject({
         status: 409,
         response: { code: "LAST_ACTIVE_ADMIN" },
       });
       expect(mockPrisma.user.update).not.toHaveBeenCalled();
+
+      // Already-inactive ADMIN can be demoted even when only one active ADMIN exists.
+      mockPrisma.$queryRaw.mockResolvedValueOnce([{ id: ADMIN_ID }]);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: ADMIN_2_ID,
+        email: "inactive-admin@booking.local",
+        fullName: "Inactive Admin",
+        role: Role.ADMIN,
+        isActive: false,
+      });
+      const demotedInactive = {
+        id: ADMIN_2_ID,
+        email: "inactive-admin@booking.local",
+        fullName: "Inactive Admin",
+        role: Role.CUSTOMER,
+        isActive: false,
+      };
+      mockPrisma.user.update.mockResolvedValueOnce(demotedInactive);
+
+      await expect(
+        service.updateUserRole(ADMIN_2_ID, { role: Role.CUSTOMER }),
+      ).resolves.toEqual(demotedInactive);
     });
 
     it("allows demoting an active admin when another active admin exists and allows idempotent ADMIN role assignment on sole admin", async () => {
@@ -290,13 +312,38 @@ describe("UsersService", () => {
       });
 
       await expect(
-        service.updateUserStatus(ADMIN_ID, { isActive: false }, ADMIN_2_ID),
+        service.updateUserStatus(
+          ADMIN_ID.toUpperCase(),
+          { isActive: false },
+          ADMIN_2_ID,
+        ),
       ).rejects.toMatchObject({
         status: 409,
         response: { code: "LAST_ACTIVE_ADMIN" },
       });
       expect(mockPrisma.user.update).not.toHaveBeenCalled();
       expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+
+      // Deactivating an already-inactive ADMIN succeeds when only one active ADMIN exists.
+      mockPrisma.$queryRaw.mockResolvedValueOnce([{ id: ADMIN_ID }]);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: ADMIN_2_ID,
+        email: "inactive-admin@booking.local",
+        fullName: "Inactive Admin",
+        role: Role.ADMIN,
+        isActive: false,
+      });
+      mockPrisma.user.update.mockResolvedValueOnce({
+        id: ADMIN_2_ID,
+        email: "inactive-admin@booking.local",
+        fullName: "Inactive Admin",
+        role: Role.ADMIN,
+        isActive: false,
+      });
+
+      await expect(
+        service.updateUserStatus(ADMIN_2_ID, { isActive: false }, ADMIN_ID),
+      ).resolves.toMatchObject({ id: ADMIN_2_ID, isActive: false });
     });
 
     it("throws 404 USER_NOT_FOUND when target user does not exist", async () => {
@@ -366,13 +413,43 @@ describe("UsersService", () => {
       });
       mockPrisma.user.update.mockResolvedValueOnce(reactivated);
 
-      const result = await service.updateUserStatus(
-        STAFF_ID,
-        { isActive: true },
-        ADMIN_ID,
-      );
+      await expect(
+        service.updateUserStatus(STAFF_ID, { isActive: true }, ADMIN_ID),
+      ).resolves.toEqual(reactivated);
 
-      expect(result).toEqual(reactivated);
+      // Self-reactivation (idempotent active status) and reactivating an inactive ADMIN are allowed.
+      const soleAdmin = {
+        id: ADMIN_ID,
+        email: "admin@booking.local",
+        fullName: "System Admin",
+        role: Role.ADMIN,
+        isActive: true,
+      };
+      mockPrisma.$queryRaw.mockResolvedValueOnce([{ id: ADMIN_ID }]);
+      mockPrisma.user.findUnique.mockResolvedValueOnce(soleAdmin);
+      mockPrisma.user.update.mockResolvedValueOnce(soleAdmin);
+
+      await expect(
+        service.updateUserStatus(ADMIN_ID, { isActive: true }, ADMIN_ID),
+      ).resolves.toEqual(soleAdmin);
+
+      const reactivatedAdmin = {
+        id: ADMIN_2_ID,
+        email: "admin2@booking.local",
+        fullName: "Second Admin",
+        role: Role.ADMIN,
+        isActive: true,
+      };
+      mockPrisma.$queryRaw.mockResolvedValueOnce([{ id: ADMIN_ID }]);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        ...reactivatedAdmin,
+        isActive: false,
+      });
+      mockPrisma.user.update.mockResolvedValueOnce(reactivatedAdmin);
+
+      await expect(
+        service.updateUserStatus(ADMIN_2_ID, { isActive: true }, ADMIN_ID),
+      ).resolves.toEqual(reactivatedAdmin);
       expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
     });
   });

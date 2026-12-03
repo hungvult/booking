@@ -149,12 +149,39 @@ function createInMemoryPrisma() {
           skip?: number;
           take?: number;
         }) => {
+          const orderClauses = args?.orderBy ?? [
+            { createdAt: "desc" },
+            { id: "asc" },
+          ];
           const filtered = users
             .filter((u) => matchesWhere(u, args?.where))
             .sort((a, b) => {
-              const createdDiff = b.createdAt.getTime() - a.createdAt.getTime();
-              if (createdDiff !== 0) return createdDiff;
-              return a.id.localeCompare(b.id);
+              for (const clause of orderClauses) {
+                const [field, direction] = Object.entries(clause)[0] ?? [];
+                if (!field || (direction !== "asc" && direction !== "desc")) {
+                  continue;
+                }
+                const factor = direction === "asc" ? 1 : -1;
+                const left = a[field as keyof MemoryUser];
+                const right = b[field as keyof MemoryUser];
+                if (left instanceof Date && right instanceof Date) {
+                  const diff = left.getTime() - right.getTime();
+                  if (diff !== 0) return diff * factor;
+                } else if (
+                  typeof left === "string" &&
+                  typeof right === "string"
+                ) {
+                  const cmp = left.localeCompare(right);
+                  if (cmp !== 0) return cmp * factor;
+                } else if (
+                  typeof left === "boolean" &&
+                  typeof right === "boolean" &&
+                  left !== right
+                ) {
+                  return (Number(left) - Number(right)) * factor;
+                }
+              }
+              return 0;
             });
           const skip = args?.skip ?? 0;
           const take = args?.take ?? filtered.length;
@@ -485,22 +512,49 @@ describe("UsersModule (e2e)", () => {
       .expect(401);
 
     for (const token of [customerToken, staffToken]) {
-      await request(app.getHttpServer())
+      const getForbidden = await request(app.getHttpServer())
         .get("/api/v1/users")
         .set("Authorization", `Bearer ${token}`)
         .expect(403);
+      expect(getForbidden.body).toMatchObject({
+        statusCode: 403,
+        error: "Forbidden",
+        code: expect.any(String),
+        message: expect.any(String),
+        details: expect.any(Array),
+        timestamp: expect.any(String),
+        path: "/api/v1/users",
+      });
 
-      await request(app.getHttpServer())
+      const roleForbidden = await request(app.getHttpServer())
         .patch(`/api/v1/users/${customer1.id}/role`)
         .set("Authorization", `Bearer ${token}`)
         .send({ role: Role.STAFF })
         .expect(403);
+      expect(roleForbidden.body).toMatchObject({
+        statusCode: 403,
+        error: "Forbidden",
+        code: expect.any(String),
+        message: expect.any(String),
+        details: expect.any(Array),
+        timestamp: expect.any(String),
+        path: `/api/v1/users/${customer1.id}/role`,
+      });
 
-      await request(app.getHttpServer())
+      const statusForbidden = await request(app.getHttpServer())
         .patch(`/api/v1/users/${customer1.id}/status`)
         .set("Authorization", `Bearer ${token}`)
         .send({ isActive: false })
         .expect(403);
+      expect(statusForbidden.body).toMatchObject({
+        statusCode: 403,
+        error: "Forbidden",
+        code: expect.any(String),
+        message: expect.any(String),
+        details: expect.any(Array),
+        timestamp: expect.any(String),
+        path: `/api/v1/users/${customer1.id}/status`,
+      });
     }
   });
 
@@ -590,10 +644,19 @@ describe("UsersModule (e2e)", () => {
       "role=OWNER",
       "extra=1",
     ]) {
-      await request(app.getHttpServer())
+      const badQueryRes = await request(app.getHttpServer())
         .get(`/api/v1/users?${invalidQuery}`)
         .set("Authorization", `Bearer ${adminToken}`)
         .expect(400);
+      expect(badQueryRes.body).toMatchObject({
+        statusCode: 400,
+        error: "Bad Request",
+        code: expect.any(String),
+        message: expect.any(String),
+        details: expect.any(Array),
+        timestamp: expect.any(String),
+        path: "/api/v1/users",
+      });
     }
   });
 
@@ -657,13 +720,36 @@ describe("UsersModule (e2e)", () => {
       .set("Authorization", `Bearer ${admin2Token}`)
       .expect(403);
 
-    // Sole active Admin1 cannot demote to STAFF, but idempotent ADMIN update succeeds.
+    // Sole active Admin1 cannot demote to STAFF (even with uppercase path UUID),
+    // but idempotent ADMIN update succeeds, and an inactive ADMIN can be demoted.
     const lastAdminDemote = await request(app.getHttpServer())
-      .patch(`/api/v1/users/${admin1.id}/role`)
+      .patch(`/api/v1/users/${admin1.id.toUpperCase()}/role`)
       .set("Authorization", `Bearer ${admin1Token}`)
       .send({ role: Role.STAFF })
       .expect(409);
-    expect(lastAdminDemote.body.code).toBe("LAST_ACTIVE_ADMIN");
+    expect(lastAdminDemote.body).toMatchObject({
+      statusCode: 409,
+      error: "Conflict",
+      code: "LAST_ACTIVE_ADMIN",
+      message: expect.any(String),
+      details: expect.any(Array),
+      timestamp: expect.any(String),
+      path: `/api/v1/users/${admin1.id.toUpperCase()}/role`,
+    });
+
+    const inactiveAdmin = prismaDouble.seedUser({
+      email: "inactive-admin@booking.local",
+      passwordHash,
+      fullName: "Inactive Admin",
+      role: Role.ADMIN,
+      isActive: false,
+    });
+    const demoteInactiveAdmin = await request(app.getHttpServer())
+      .patch(`/api/v1/users/${inactiveAdmin.id}/role`)
+      .set("Authorization", `Bearer ${admin1Token}`)
+      .send({ role: Role.CUSTOMER })
+      .expect(200);
+    expect(demoteInactiveAdmin.body.role).toBe(Role.CUSTOMER);
 
     const noopRes = await request(app.getHttpServer())
       .patch(`/api/v1/users/${admin1.id}/role`)
@@ -671,6 +757,24 @@ describe("UsersModule (e2e)", () => {
       .send({ role: Role.ADMIN })
       .expect(200);
     expect(noopRes.body.role).toBe(Role.ADMIN);
+
+    // Promote staff1 -> ADMIN so Admin1 can self-demote cleanly, immediately getting 403.
+    await request(app.getHttpServer())
+      .patch(`/api/v1/users/${staff1.id}/role`)
+      .set("Authorization", `Bearer ${admin1Token}`)
+      .send({ role: Role.ADMIN })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/users/${admin1.id}/role`)
+      .set("Authorization", `Bearer ${admin1Token}`)
+      .send({ role: Role.STAFF })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get("/api/v1/users")
+      .set("Authorization", `Bearer ${admin1Token}`)
+      .expect(403);
   });
 
   it("blocks self-deactivation (including uppercase self-UUID), revokes refresh sessions on deactivation, and blocks API/login until reactivated", async () => {
@@ -758,9 +862,46 @@ describe("UsersModule (e2e)", () => {
       .expect(401);
 
     await loginAs(customer1.email);
+
+    // Self-reactivation, reactivating an inactive ADMIN, and deactivating a second active ADMIN
+    // work cleanly, cutting off the deactivated admin immediately.
+    await request(app.getHttpServer())
+      .patch(`/api/v1/users/${admin1.id}/status`)
+      .set("Authorization", `Bearer ${admin1Token}`)
+      .send({ isActive: true })
+      .expect(200);
+
+    const inactiveAdmin = prismaDouble.seedUser({
+      email: "dormant-admin@booking.local",
+      passwordHash,
+      fullName: "Dormant Admin",
+      role: Role.ADMIN,
+      isActive: false,
+    });
+    await request(app.getHttpServer())
+      .patch(`/api/v1/users/${inactiveAdmin.id}/status`)
+      .set("Authorization", `Bearer ${admin1Token}`)
+      .send({ isActive: true })
+      .expect(200);
+
+    const admin2Session = await loginAs(admin2.email);
+    await request(app.getHttpServer())
+      .patch(`/api/v1/users/${admin2.id}/status`)
+      .set("Authorization", `Bearer ${admin1Token}`)
+      .send({ isActive: false })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get("/api/v1/users")
+      .set("Authorization", `Bearer ${admin2Session.accessToken}`)
+      .expect(401);
+    await request(app.getHttpServer())
+      .post("/api/v1/auth/refresh")
+      .set("Cookie", [admin2Session.refreshCookiePair])
+      .expect(401);
   });
 
-  it("serializes concurrent cross-admin demotion and cross-deactivation races so one succeeds and the second hits 409 LAST_ACTIVE_ADMIN", async () => {
+  it("serializes concurrent cross-admin demotion and cross-deactivation races under serialized $transaction mock", async () => {
     if (!app) throw new Error("App not initialized");
     const usersService = app.get(UsersService);
 
@@ -801,18 +942,64 @@ describe("UsersModule (e2e)", () => {
     });
   });
 
-  it("publishes OpenAPI routes and bearer security for /api/v1/users endpoints", () => {
+  it("publishes OpenAPI routes, parameters, schemas, and responses for /api/v1/users endpoints", () => {
     if (!app) throw new Error("App not initialized");
 
     const document = SwaggerModule.createDocument(app, createSwaggerConfig());
     const paths = document.paths ?? {};
 
-    expect(paths["/api/v1/users"]?.get?.security).toEqual([{ bearer: [] }]);
-    expect(paths["/api/v1/users/{id}/role"]?.patch?.security).toEqual([
-      { bearer: [] },
-    ]);
-    expect(paths["/api/v1/users/{id}/status"]?.patch?.security).toEqual([
-      { bearer: [] },
-    ]);
+    const listOp = paths["/api/v1/users"]?.get;
+    expect(listOp?.security).toEqual([{ bearer: [] }]);
+    expect(
+      listOp?.parameters?.map((p) =>
+        "name" in p ? `${p.in}:${p.name}` : undefined,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "query:role",
+        "query:isActive",
+        "query:page",
+        "query:limit",
+      ]),
+    );
+    expect(Object.keys(listOp?.responses ?? {})).toEqual(
+      expect.arrayContaining(["200", "400", "401", "403"]),
+    );
+
+    const roleOp = paths["/api/v1/users/{id}/role"]?.patch;
+    expect(roleOp?.security).toEqual([{ bearer: [] }]);
+    expect(
+      roleOp?.parameters?.map((p) =>
+        "name" in p ? `${p.in}:${p.name}` : undefined,
+      ),
+    ).toContain("path:id");
+    expect(roleOp?.requestBody).toMatchObject({
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/UpdateUserRoleDto" },
+        },
+      },
+    });
+    expect(Object.keys(roleOp?.responses ?? {})).toEqual(
+      expect.arrayContaining(["200", "400", "401", "403", "404", "409"]),
+    );
+
+    const statusOp = paths["/api/v1/users/{id}/status"]?.patch;
+    expect(statusOp?.security).toEqual([{ bearer: [] }]);
+    expect(
+      statusOp?.parameters?.map((p) =>
+        "name" in p ? `${p.in}:${p.name}` : undefined,
+      ),
+    ).toContain("path:id");
+    expect(statusOp?.requestBody).toMatchObject({
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/UpdateUserStatusDto" },
+        },
+      },
+    });
+    expect(Object.keys(statusOp?.responses ?? {})).toEqual(
+      expect.arrayContaining(["200", "400", "401", "403", "404", "409"]),
+    );
   });
 });
