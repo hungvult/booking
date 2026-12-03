@@ -32,17 +32,15 @@ class AuthGuardsProbeController {
 }
 
 describe("Global AuthGuardsModule (e2e)", () => {
-  const testSecret = "e2e-test-access-secret-at-least-32-chars";
+  const testSecret = process.env.JWT_ACCESS_SECRET ?? "";
   const userId = "22222222-2222-4222-8222-222222222222";
   const jwtService = new JwtService();
 
   let app: INestApplication<App> | undefined;
-  let previousSecret: string | undefined;
   let findUserUnique: jest.Mock<() => Promise<unknown>>;
 
   beforeEach(async () => {
-    previousSecret = process.env.JWT_ACCESS_SECRET;
-    process.env.JWT_ACCESS_SECRET = testSecret;
+    expect(testSecret.length).toBeGreaterThanOrEqual(32);
     findUserUnique = jest.fn<() => Promise<unknown>>();
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -64,11 +62,6 @@ describe("Global AuthGuardsModule (e2e)", () => {
   afterEach(async () => {
     await app?.close();
     app = undefined;
-    if (previousSecret === undefined) {
-      delete process.env.JWT_ACCESS_SECRET;
-    } else {
-      process.env.JWT_ACCESS_SECRET = previousSecret;
-    }
   });
 
   it("allows @Public() route without Authorization header", async () => {
