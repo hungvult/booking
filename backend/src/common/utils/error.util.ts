@@ -1,6 +1,11 @@
 /** Mask embedded URI credentials (e.g., //user:pass@host -> //***@host). */
 export function redactUriCredentials(text: string): string {
-  return text.replace(/\/\/[^@\s]+@/g, "//***@");
+  return text
+    .replace(
+      /(^|[?&\s;,'"(])(password|pwd)=("[^"]*"|'[^']*'|[^&\s#;'"`)\]}]+)/gi,
+      "$1$2=***",
+    )
+    .replace(/\/\/[^@\s/?#]+@/g, "//***@");
 }
 
 /** Format an unknown error into a credential-redacted diagnostic string. */

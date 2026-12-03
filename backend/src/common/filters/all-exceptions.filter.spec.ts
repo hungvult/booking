@@ -4,6 +4,7 @@ import {
   BadRequestException,
   HttpException,
   HttpStatus,
+  InternalServerErrorException,
   Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
@@ -179,6 +180,92 @@ describe("AllExceptionsFilter", () => {
     const logged = String(loggerErrorSpy.mock.calls[0]?.[0] ?? "");
     expect(logged).toContain("postgresql://***@db:5432/app");
     expect(logged).not.toContain("user:secret");
+  });
+
+  it("masks uncontracted 5xx HttpException strings, arrays, leaked error fields, and blank-code objects while logging sanitized error and cause", () => {
+    const {
+      host: h1,
+      status: s1,
+      json: j1,
+    } = createHttpHost({ url: "/api/v1/internal-error" });
+    filter.catch(
+      new InternalServerErrorException(
+        "db down postgresql://u:p@db:5432/app?password=topsecret",
+      ),
+      h1,
+    );
+
+    expect(s1).toHaveBeenCalledWith(500);
+    expect(j1).toHaveBeenCalledWith({
+      statusCode: 500,
+      error: "Internal Server Error",
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Internal server error",
+      details: [],
+      timestamp: expect.stringMatching(isoUtcRegex),
+      path: "/api/v1/internal-error",
+    });
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(1);
+    const firstLog = String(loggerErrorSpy.mock.calls[0]?.[0] ?? "");
+    expect(firstLog).toContain("postgresql://***@db:5432/app?password=***");
+    expect(firstLog).not.toContain("topsecret");
+
+    const {
+      host: h2,
+      status: s2,
+      json: j2,
+    } = createHttpHost({ url: "/api/v1/upstream" });
+    filter.catch(
+      new HttpException(
+        {
+          error: "secret db detail",
+          code: "   ",
+          message: "raw sql error",
+          details: ["SELECT * FROM users"],
+        },
+        502,
+      ),
+      h2,
+    );
+
+    expect(s2).toHaveBeenCalledWith(502);
+    expect(j2).toHaveBeenCalledWith({
+      statusCode: 502,
+      error: "Bad Gateway",
+      code: "BAD_GATEWAY",
+      message: "Internal server error",
+      details: [],
+      timestamp: expect.stringMatching(isoUtcRegex),
+      path: "/api/v1/upstream",
+    });
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(2);
+
+    const {
+      host: h3,
+      status: s3,
+      json: j3,
+    } = createHttpHost({ url: "/api/v1/wrapped" });
+    filter.catch(
+      new HttpException(["internal array"], 500, {
+        cause: new Error("root postgresql://u:p@h/db?pwd=secret"),
+      }),
+      h3,
+    );
+
+    expect(s3).toHaveBeenCalledWith(500);
+    expect(j3).toHaveBeenCalledWith({
+      statusCode: 500,
+      error: "Internal Server Error",
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Internal server error",
+      details: [],
+      timestamp: expect.stringMatching(isoUtcRegex),
+      path: "/api/v1/wrapped",
+    });
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(3);
+    const thirdLog = String(loggerErrorSpy.mock.calls[2]?.[0] ?? "");
+    expect(thirdLog).toContain("postgresql://***@h/db?pwd=***");
+    expect(thirdLog).not.toContain("pwd=secret");
   });
 
   it("skips non-http contexts and already-sent responses", () => {

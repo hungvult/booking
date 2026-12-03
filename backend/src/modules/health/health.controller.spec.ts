@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
+import { IS_PUBLIC_KEY } from "../../common/auth/auth.decorators";
 import { HealthController } from "./health.controller";
 import { HealthCheckResult, HealthService } from "./health.service";
 
@@ -53,5 +54,9 @@ describe("HealthController", () => {
     await expect(controller.getHealth()).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+  });
+
+  it("marks HealthController @Public() for global JwtAuthGuard bypass", () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, HealthController)).toBe(true);
   });
 });
