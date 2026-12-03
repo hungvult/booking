@@ -1,7 +1,13 @@
 import { Navigate, Route, Routes } from "react-router-dom";
+import { PermissionGuard } from "../components/auth/PermissionGuard";
+import { ProtectedLayout } from "../components/layouts/ProtectedLayout";
 import { PublicLayout } from "../components/layouts/PublicLayout";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
+import { AdminDashboardPage } from "../features/dashboards/AdminDashboardPage";
+import { CustomerDashboardPage } from "../features/dashboards/CustomerDashboardPage";
+import { DashboardRedirect } from "../features/dashboards/DashboardRedirect";
+import { StaffDashboardPage } from "../features/dashboards/StaffDashboardPage";
 import { HomePage } from "../features/home/HomePage";
 
 export function AppRouter() {
@@ -11,8 +17,37 @@ export function AppRouter() {
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
+
+      <Route element={<PermissionGuard />}>
+        <Route element={<ProtectedLayout />}>
+          <Route path="/dashboard" element={<DashboardRedirect />} />
+
+          <Route
+            element={
+              <PermissionGuard requiredPermissions={["booking:read_own"]} />
+            }
+          >
+            <Route path="/customer" element={<CustomerDashboardPage />} />
+          </Route>
+
+          <Route
+            element={
+              <PermissionGuard requiredPermissions={["booking:read_all"]} />
+            }
+          >
+            <Route path="/staff" element={<StaffDashboardPage />} />
+          </Route>
+
+          <Route
+            element={<PermissionGuard requiredPermissions={["user:manage"]} />}
+          >
+            <Route path="/admin" element={<AdminDashboardPage />} />
+          </Route>
+        </Route>
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
