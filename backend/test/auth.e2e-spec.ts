@@ -366,6 +366,9 @@ describe("AuthModule (e2e)", () => {
       statusCode: 401,
       code: "REFRESH_TOKEN_INVALID",
     });
+    expect(
+      extractRefreshCookieHeader(replayRes.headers["set-cookie"]),
+    ).toContain("refresh_token=;");
 
     const victimRes = await request(app.getHttpServer())
       .post("/api/v1/auth/refresh")
@@ -375,6 +378,9 @@ describe("AuthModule (e2e)", () => {
       statusCode: 401,
       code: "REFRESH_TOKEN_INVALID",
     });
+    expect(
+      extractRefreshCookieHeader(victimRes.headers["set-cookie"]),
+    ).toContain("refresh_token=;");
 
     // Re-login then logout -> 204 clears cookie and revokes active token
     const reloginRes = await request(app.getHttpServer())

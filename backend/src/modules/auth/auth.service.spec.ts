@@ -199,6 +199,30 @@ describe("AuthService", () => {
         response: { code: "EMAIL_ALREADY_EXISTS" },
       });
     });
+
+    it("does not misclassify refreshToken.create P2002 as EMAIL_ALREADY_EXISTS", async () => {
+      mockPrisma.user.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.user.create.mockResolvedValueOnce({
+        id: userId,
+        email: "rt-race@booking.local",
+        fullName: "RT Race",
+        role: Role.CUSTOMER,
+      });
+      mockPrisma.refreshToken.create.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("Token hash collision", {
+          code: "P2002",
+          clientVersion: "6.19.3",
+        }),
+      );
+
+      await expect(
+        service.register({
+          email: "rt-race@booking.local",
+          password: "StrongPassword1!",
+          fullName: "RT Race",
+        }),
+      ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+    });
   });
 
   describe("login", () => {
@@ -369,6 +393,74 @@ describe("AuthService", () => {
       await expect(
         mockPrisma.$transaction.mock.results[1]?.value,
       ).resolves.toEqual({ status: "REUSED" });
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenLastCalledWith({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: expect.any(Date) },
+      });
+    });
+
+    it("returns INVALID on missing/owner-mismatched token and revokes only single EXPIRED token row", async () => {
+      const validJwt = await jwtService.signAsync(
+        {
+          sub: userId,
+          jti: "55555555-5555-4555-8555-555555555555",
+          type: "refresh",
+        },
+        { secret: refreshSecret, algorithm: "HS256", expiresIn: 300 },
+      );
+
+      mockPrisma.refreshToken.findUnique.mockResolvedValueOnce(null);
+      await expect(service.refresh(validJwt)).rejects.toMatchObject({
+        response: { code: "REFRESH_TOKEN_INVALID" },
+      });
+      await expect(
+        mockPrisma.$transaction.mock.results[0]?.value,
+      ).resolves.toEqual({ status: "INVALID" });
+      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+
+      mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
+        id: "rt-other-owner",
+        userId: "99999999-9999-4999-8999-999999999999",
+        expiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+        user: {
+          id: "99999999-9999-4999-8999-999999999999",
+          email: "other@booking.local",
+          role: Role.CUSTOMER,
+          isActive: true,
+        },
+      });
+      await expect(service.refresh(validJwt)).rejects.toMatchObject({
+        response: { code: "REFRESH_TOKEN_INVALID" },
+      });
+      await expect(
+        mockPrisma.$transaction.mock.results[1]?.value,
+      ).resolves.toEqual({ status: "INVALID" });
+      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+
+      mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
+        id: "rt-expired",
+        userId,
+        expiresAt: new Date(Date.now() - 1_000),
+        revokedAt: null,
+        user: {
+          id: userId,
+          email: "u@booking.local",
+          role: Role.CUSTOMER,
+          isActive: true,
+        },
+      });
+      await expect(service.refresh(validJwt)).rejects.toMatchObject({
+        response: { code: "REFRESH_TOKEN_INVALID" },
+      });
+      await expect(
+        mockPrisma.$transaction.mock.results[2]?.value,
+      ).resolves.toEqual({ status: "EXPIRED" });
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { id: "rt-expired", revokedAt: null },
+        data: { revokedAt: expect.any(Date) },
+      });
     });
 
     it("revokes sessions on inactive user and performs atomic rotation on valid active session", async () => {

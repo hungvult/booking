@@ -116,42 +116,56 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.password, BCRYPT_SALT_ROUNDS);
 
-    try {
-      const created = await this.prisma.$transaction(async (tx) => {
-        const user = await tx.user.create({
-          data: {
-            email,
-            passwordHash,
-            fullName,
-            role: Role.CUSTOMER,
-          },
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-            role: true,
-          },
-        });
+    const created = await this.prisma.$transaction(async (tx) => {
+      const user = await this.createCustomerUser(
+        tx,
+        email,
+        passwordHash,
+        fullName,
+      );
 
-        const tokens = await this.issueTokenPair(user);
-        await tx.refreshToken.create({
-          data: {
-            userId: user.id,
-            tokenHash: tokens.refreshTokenHash,
-            expiresAt: tokens.refreshExpiresAt,
-          },
-        });
-
-        return { user, tokens };
+      const tokens = await this.issueTokenPair(user);
+      await tx.refreshToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: tokens.refreshTokenHash,
+          expiresAt: tokens.refreshExpiresAt,
+        },
       });
 
-      return {
-        response: {
-          user: this.toAuthUser(created.user),
-          accessToken: created.tokens.accessToken,
+      return { user, tokens };
+    });
+
+    return {
+      response: {
+        user: this.toAuthUser(created.user),
+        accessToken: created.tokens.accessToken,
+      },
+      refreshToken: created.tokens.refreshToken,
+    };
+  }
+
+  private async createCustomerUser(
+    tx: Prisma.TransactionClient,
+    email: string,
+    passwordHash: string,
+    fullName: string,
+  ): Promise<{ id: string; email: string; fullName: string; role: Role }> {
+    try {
+      return await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          fullName,
+          role: Role.CUSTOMER,
         },
-        refreshToken: created.tokens.refreshToken,
-      };
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          role: true,
+        },
+      });
     } catch (error: unknown) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -182,6 +196,7 @@ export class AuthService {
       },
     });
 
+    // HERE
     const passwordMatch = await bcrypt.compare(
       dto.password,
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
