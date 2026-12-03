@@ -17,10 +17,12 @@ root/
 
 ### Full Stack (Docker Compose)
 
-Defaults work without a `.env` file. Copy `.env.example` to `.env` if you want
-to customize ports or credentials.
+Copy `.env.example` to `.env` and populate distinct `>= 32`-character
+`JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values (for example via
+`openssl rand -base64 32`):
 
 ```bash
+cp .env.example .env
 docker compose up -d --build
 docker compose ps
 ```
@@ -37,6 +39,7 @@ docker compose run --rm seed
 
 - Frontend: `http://localhost:8080` (Nginx proxies `/api/` to `backend:3000`)
 - Backend health: `http://127.0.0.1:3000/api/v1/health`
+- Swagger UI: `http://127.0.0.1:3000/api/docs`
 
 Stop containers:
 
@@ -46,7 +49,7 @@ docker compose down
 
 ### Database Only (Local Dev)
 
-Start PostgreSQL 16 only:
+Start PostgreSQL 16 only (works without a root `.env`):
 
 ```bash
 docker compose up -d postgres
@@ -58,7 +61,8 @@ Run backend (`backend/`):
 cd backend
 npm ci --ignore-scripts
 npm run prisma:generate
-printf 'DATABASE_URL=postgresql://booking:booking@127.0.0.1:5432/booking?schema=public\n' > .env
+cp .env.example .env
+# Populate distinct >= 32-character JWT_ACCESS_SECRET and JWT_REFRESH_SECRET in backend/.env
 npx prisma migrate deploy
 SEED_ADMIN_PASSWORD='<admin-pass>' \
 SEED_STAFF_PASSWORD='<staff-pass>' \
