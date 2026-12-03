@@ -20,6 +20,7 @@ async function bootstrap(): Promise<void> {
       .setDescription("Appointment Booking & Scheduling System REST API")
       .setVersion("1.0")
       .addBearerAuth()
+      .addCookieAuth("refresh_token")
       .build();
     const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
     SwaggerModule.setup("api/docs", app, swaggerDocument);
