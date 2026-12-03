@@ -218,18 +218,32 @@ export class AuthService {
       });
     }
 
-    const tokens = await this.issueTokenPair(user);
-    await this.prisma.refreshToken.create({
-      data: {
-        userId: user.id,
-        tokenHash: tokens.refreshTokenHash,
-        expiresAt: tokens.refreshExpiresAt,
+    const { lockedUser, tokens } = await this.prisma.$transaction(
+      async (tx) => {
+        const currentUser = await this.lockUserForShare(tx, user.id);
+        if (!currentUser || !currentUser.isActive) {
+          throw new UnauthorizedException({
+            code: "USER_INACTIVE",
+            message: "Account is inactive",
+          });
+        }
+
+        const pair = await this.issueTokenPair(currentUser);
+        await tx.refreshToken.create({
+          data: {
+            userId: currentUser.id,
+            tokenHash: pair.refreshTokenHash,
+            expiresAt: pair.refreshExpiresAt,
+          },
+        });
+
+        return { lockedUser: currentUser, tokens: pair };
       },
-    });
+    );
 
     return {
       response: {
-        user: this.toAuthUser(user),
+        user: this.toAuthUser(lockedUser),
         accessToken: tokens.accessToken,
       },
       refreshToken: tokens.refreshToken,
@@ -324,6 +338,10 @@ export class AuthService {
     const now = new Date();
 
     return this.prisma.$transaction(async (tx): Promise<RefreshOutcome> => {
+      // Lock user row (`FOR SHARE`) before accessing refresh_tokens to preserve
+      // strict `users -> refresh_tokens` lock order and serialize with deactivation.
+      const lockedUser = await this.lockUserForShare(tx, expectedUserId);
+
       const stored = await tx.refreshToken.findUnique({
         where: { tokenHash },
         select: {
@@ -331,14 +349,6 @@ export class AuthService {
           userId: true,
           expiresAt: true,
           revokedAt: true,
-          user: {
-            select: {
-              id: true,
-              email: true,
-              role: true,
-              isActive: true,
-            },
-          },
         },
       });
 
@@ -354,7 +364,7 @@ export class AuthService {
         return { status: "REUSED" };
       }
 
-      if (!stored.user.isActive) {
+      if (!lockedUser || !lockedUser.isActive) {
         await tx.refreshToken.updateMany({
           where: { userId: stored.userId, revokedAt: null },
           data: { revokedAt: now },
@@ -383,10 +393,10 @@ export class AuthService {
         return { status: "REUSED" };
       }
 
-      const tokens = await this.issueTokenPair(stored.user);
+      const tokens = await this.issueTokenPair(lockedUser);
       await tx.refreshToken.create({
         data: {
-          userId: stored.user.id,
+          userId: lockedUser.id,
           tokenHash: tokens.refreshTokenHash,
           expiresAt: tokens.refreshExpiresAt,
         },
@@ -398,6 +408,28 @@ export class AuthService {
         refreshToken: tokens.refreshToken,
       };
     });
+  }
+
+  private async lockUserForShare(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<{
+    id: string;
+    email: string;
+    fullName: string;
+    role: Role;
+    isActive: boolean;
+  } | null> {
+    const rows = await tx.$queryRaw<
+      Array<{
+        id: string;
+        email: string;
+        fullName: string;
+        role: Role;
+        isActive: boolean;
+      }>
+    >`SELECT id, email, full_name AS "fullName", role, is_active AS "isActive" FROM users WHERE id = ${userId}::uuid FOR SHARE`;
+    return rows[0] ?? null;
   }
 
   private async issueTokenPair(user: {

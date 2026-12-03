@@ -77,16 +77,52 @@ function createInMemoryPrisma() {
     checkConnection: jest
       .fn<() => Promise<void>>()
       .mockResolvedValue(undefined),
-    $queryRaw: jest.fn(async (strings: TemplateStringsArray) => {
-      const sql = strings.join(" ");
-      if (sql.includes("FROM users")) {
-        return users
-          .filter((u) => u.role === Role.ADMIN && u.isActive)
-          .sort((a, b) => a.id.localeCompare(b.id))
-          .map((u) => ({ id: u.id }));
-      }
-      return [];
-    }),
+    $queryRaw: jest.fn(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join(" ").replace(/\s+/g, " ").trim();
+        if (
+          sql.includes("FROM users") &&
+          sql.includes(`role = 'ADMIN'::"Role"`) &&
+          sql.includes("is_active = true") &&
+          sql.includes("FOR NO KEY UPDATE")
+        ) {
+          const ordered = users.filter(
+            (u) => u.role === Role.ADMIN && u.isActive,
+          );
+          if (sql.includes("ORDER BY id")) {
+            ordered.sort((a, b) => a.id.localeCompare(b.id));
+          }
+          return ordered.map((u) => ({ id: u.id }));
+        }
+        if (
+          sql.includes("FROM users") &&
+          sql.includes("WHERE id =") &&
+          sql.includes("FOR SHARE")
+        ) {
+          const userId = typeof values[0] === "string" ? values[0] : "";
+          const found = users.find(
+            (u) => u.id.toLowerCase() === userId.toLowerCase(),
+          );
+          return found
+            ? [
+                {
+                  id: found.id,
+                  email: found.email,
+                  fullName: found.fullName,
+                  role: found.role,
+                  isActive: found.isActive,
+                },
+              ]
+            : [];
+        }
+        if (sql === "SELECT 1") {
+          return [{ "?column?": 1 }];
+        }
+        throw new Error(
+          `Unexpected raw SQL in in-memory Prisma double: ${sql}`,
+        );
+      },
+    ),
     user: {
       findUnique: jest.fn(
         async (args: {

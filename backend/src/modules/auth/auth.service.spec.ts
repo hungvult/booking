@@ -27,6 +27,7 @@ describe("AuthService", () => {
       create: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
       updateMany: jest.Mock<(...args: unknown[]) => Promise<{ count: number }>>;
     };
+    $queryRaw: jest.Mock<(...args: unknown[]) => Promise<unknown[]>>;
     $transaction: jest.Mock<
       (fn: (tx: unknown) => Promise<unknown>) => Promise<unknown>
     >;
@@ -58,6 +59,9 @@ describe("AuthService", () => {
           .fn<(...args: unknown[]) => Promise<{ count: number }>>()
           .mockResolvedValue({ count: 1 }),
       },
+      $queryRaw: jest
+        .fn<(...args: unknown[]) => Promise<unknown[]>>()
+        .mockResolvedValue([]),
       $transaction: jest.fn(async (fn) => fn(mockPrisma)),
     };
 
@@ -286,6 +290,15 @@ describe("AuthService", () => {
         passwordHash,
         isActive: true,
       });
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: userId,
+          email: "staff@booking.local",
+          fullName: "Staff One",
+          role: Role.STAFF,
+          isActive: true,
+        },
+      ]);
 
       const result = await service.login({
         email: "  Staff@Booking.Local ",
@@ -298,7 +311,45 @@ describe("AuthService", () => {
         fullName: "Staff One",
         role: Role.STAFF,
       });
+      const [loginSqlStrings] = mockPrisma.$queryRaw.mock.calls[0] as [
+        TemplateStringsArray,
+      ];
+      expect(loginSqlStrings.join(" ")).toContain("FOR SHARE");
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.refreshToken.create.mock.invocationCallOrder[0],
+      );
       expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects login with USER_INACTIVE if user is deactivated before transaction lock", async () => {
+      const passwordHash = await bcrypt.hash("ValidPass123!", 11);
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: userId,
+        email: "staff@booking.local",
+        fullName: "Staff One",
+        role: Role.STAFF,
+        passwordHash,
+        isActive: true,
+      });
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: userId,
+          email: "staff@booking.local",
+          fullName: "Staff One",
+          role: Role.STAFF,
+          isActive: false,
+        },
+      ]);
+
+      await expect(
+        service.login({
+          email: "staff@booking.local",
+          password: "ValidPass123!",
+        }),
+      ).rejects.toMatchObject({
+        response: { code: "USER_INACTIVE" },
+      });
+      expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
     });
   });
 
@@ -347,17 +398,20 @@ describe("AuthService", () => {
         { secret: refreshSecret, algorithm: "HS256", expiresIn: 300 },
       );
 
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: userId,
+          email: "u@booking.local",
+          fullName: "User One",
+          role: Role.CUSTOMER,
+          isActive: true,
+        },
+      ]);
       mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
         id: "rt-reused",
         userId,
         expiresAt: new Date(Date.now() + 60_000),
         revokedAt: new Date(Date.now() - 1_000),
-        user: {
-          id: userId,
-          email: "u@booking.local",
-          role: Role.CUSTOMER,
-          isActive: true,
-        },
       });
 
       await expect(service.refresh(validJwt)).rejects.toMatchObject({
@@ -371,17 +425,20 @@ describe("AuthService", () => {
         data: { revokedAt: expect.any(Date) },
       });
 
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: userId,
+          email: "u@booking.local",
+          fullName: "User One",
+          role: Role.CUSTOMER,
+          isActive: true,
+        },
+      ]);
       mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
         id: "rt-race",
         userId,
         expiresAt: new Date(Date.now() + 60_000),
         revokedAt: null,
-        user: {
-          id: userId,
-          email: "u@booking.local",
-          role: Role.CUSTOMER,
-          isActive: true,
-        },
       });
       mockPrisma.refreshToken.updateMany
         .mockResolvedValueOnce({ count: 0 })
@@ -438,17 +495,20 @@ describe("AuthService", () => {
       ).resolves.toEqual({ status: "INVALID" });
       expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
 
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: userId,
+          email: "u@booking.local",
+          fullName: "User One",
+          role: Role.CUSTOMER,
+          isActive: true,
+        },
+      ]);
       mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
         id: "rt-expired",
         userId,
         expiresAt: new Date(Date.now() - 1_000),
         revokedAt: null,
-        user: {
-          id: userId,
-          email: "u@booking.local",
-          role: Role.CUSTOMER,
-          isActive: true,
-        },
       });
       await expect(service.refresh(validJwt)).rejects.toMatchObject({
         response: { code: "REFRESH_TOKEN_INVALID" },
@@ -473,17 +533,20 @@ describe("AuthService", () => {
         { secret: refreshSecret, algorithm: "HS256", expiresIn: 300 },
       );
 
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: userId,
+          email: "u@booking.local",
+          fullName: "User One",
+          role: Role.CUSTOMER,
+          isActive: false,
+        },
+      ]);
       mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
         id: "rt-inactive",
         userId,
         expiresAt: new Date(Date.now() + 60_000),
         revokedAt: null,
-        user: {
-          id: userId,
-          email: "u@booking.local",
-          role: Role.CUSTOMER,
-          isActive: false,
-        },
       });
 
       await expect(service.refresh(refreshJwt)).rejects.toMatchObject({
@@ -493,22 +556,28 @@ describe("AuthService", () => {
         mockPrisma.$transaction.mock.results[0]?.value,
       ).resolves.toEqual({ status: "INACTIVE" });
 
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: userId,
+          email: "u@booking.local",
+          fullName: "User One",
+          role: Role.ADMIN,
+          isActive: true,
+        },
+      ]);
       mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
         id: "rt-active",
         userId,
         expiresAt: new Date(Date.now() + 60_000),
         revokedAt: null,
-        user: {
-          id: userId,
-          email: "u@booking.local",
-          role: Role.ADMIN,
-          isActive: true,
-        },
       });
       mockPrisma.refreshToken.updateMany.mockResolvedValueOnce({ count: 1 });
 
       const rotated = await service.refresh(refreshJwt);
       expect(rotated.refreshToken).not.toBe(refreshJwt);
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder.at(-1)).toBeLessThan(
+        mockPrisma.refreshToken.findUnique.mock.invocationCallOrder.at(-1)!,
+      );
       expect(mockPrisma.refreshToken.updateMany).toHaveBeenLastCalledWith({
         where: { id: "rt-active", revokedAt: null },
         data: { revokedAt: expect.any(Date) },
