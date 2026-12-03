@@ -134,6 +134,14 @@ export function sanitizeRedirectTarget(target: unknown): string | null {
   return normalized;
 }
 
+/** Reads and sanitizes React Router `location.state.from` targets safely. */
+export function readSafeRedirectFromState(state: unknown): string | null {
+  if (typeof state !== "object" || state === null || !("from" in state)) {
+    return null;
+  }
+  return sanitizeRedirectTarget((state as { from?: unknown }).from);
+}
+
 /** Evaluates whether the granted permissions satisfy every required permission cleanly. */
 export function hasAllPermissions(
   granted: readonly Permission[] | undefined,
