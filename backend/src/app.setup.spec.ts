@@ -14,7 +14,7 @@ import { IsEmail, IsInt, Min } from "class-validator";
 import type { Request } from "express";
 import request from "supertest";
 import { App } from "supertest/types";
-import { configureApp } from "./app.setup";
+import { configureApp, createSwaggerConfig } from "./app.setup";
 import { validateEnv } from "./common/config/env.validation";
 import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
 
@@ -87,6 +87,16 @@ describe("configureApp", () => {
       allowedHeaders: ["Content-Type", "Authorization"],
     });
     expect(enableShutdownHooks).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("createSwaggerConfig", () => {
+  it("registers bearer and named refresh_token cookie security schemes", () => {
+    const config = createSwaggerConfig();
+    expect(config.components?.securitySchemes).toMatchObject({
+      bearer: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+      refresh_token: { type: "apiKey", in: "cookie", name: "refresh_token" },
+    });
   });
 });
 

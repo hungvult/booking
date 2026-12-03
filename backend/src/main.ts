@@ -2,8 +2,8 @@ import { INestApplication, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
-import { configureApp } from "./app.setup";
-import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
+import { configureApp, createSwaggerConfig } from "./app.setup";
+import { SwaggerModule } from "@nestjs/swagger";
 import { EnvConfig } from "./common/config/env.validation";
 import { formatSanitizedError } from "./common/utils/error.util";
 
@@ -15,14 +15,10 @@ async function bootstrap(): Promise<void> {
     app = await NestFactory.create(AppModule);
     configureApp(app);
 
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle("Booking & Scheduling API")
-      .setDescription("Appointment Booking & Scheduling System REST API")
-      .setVersion("1.0")
-      .addBearerAuth()
-      .addCookieAuth("refresh_token")
-      .build();
-    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
+    const swaggerDocument = SwaggerModule.createDocument(
+      app,
+      createSwaggerConfig(),
+    );
     SwaggerModule.setup("api/docs", app, swaggerDocument);
 
     const configService =

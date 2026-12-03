@@ -116,7 +116,6 @@ export class AuthController {
   @Post("logout")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth()
-  @ApiCookieAuth("refresh_token")
   @ApiOperation({ summary: "Revoke active refresh session and clear cookie" })
   @ApiNoContentResponse({ description: "Session revoked" })
   async logout(

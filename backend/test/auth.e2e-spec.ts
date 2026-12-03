@@ -1,12 +1,13 @@
 import { jest } from "@jest/globals";
 import { INestApplication } from "@nestjs/common";
+import { SwaggerModule } from "@nestjs/swagger";
 import { Test, TestingModule } from "@nestjs/testing";
 import { Prisma, Role } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { App } from "supertest/types";
 import { AppModule } from "../src/app.module";
-import { configureApp } from "../src/app.setup";
+import { configureApp, createSwaggerConfig } from "../src/app.setup";
 import { PrismaService } from "../src/common/prisma/prisma.service";
 
 interface MemoryUser {
@@ -422,5 +423,39 @@ describe("AuthModule (e2e)", () => {
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${activeAccess}`)
       .expect(401);
+  });
+
+  it("publishes valid Swagger OpenAPI security schemes matching AuthController decorators", () => {
+    if (!app) throw new Error("App not initialized");
+
+    const document = SwaggerModule.createDocument(app, createSwaggerConfig());
+    const schemes = Object.keys(document.components?.securitySchemes ?? {});
+    expect(schemes).toEqual(
+      expect.arrayContaining(["bearer", "refresh_token"]),
+    );
+
+    const paths = document.paths ?? {};
+    for (const pathItem of Object.values(paths)) {
+      for (const op of Object.values(pathItem ?? {})) {
+        if (op && typeof op === "object" && "security" in op) {
+          const securityList =
+            (op as { security?: Array<Record<string, unknown>> }).security ??
+            [];
+          for (const requirement of securityList) {
+            for (const schemeName of Object.keys(requirement)) {
+              expect(schemes).toContain(schemeName);
+            }
+          }
+        }
+      }
+    }
+
+    expect(paths["/api/v1/auth/refresh"]?.post?.security).toEqual([
+      { refresh_token: [] },
+    ]);
+    expect(paths["/api/v1/auth/logout"]?.post?.security).toEqual([
+      { bearer: [] },
+    ]);
+    expect(paths["/api/v1/auth/me"]?.get?.security).toEqual([{ bearer: [] }]);
   });
 });
