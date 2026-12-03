@@ -1,7 +1,27 @@
-import axios from "axios";
-import type { AxiosInstance } from "axios";
+import axios, { AxiosHeaders } from "axios";
+import type { AxiosInstance, InternalAxiosRequestConfig } from "axios";
 
 export const DEFAULT_API_BASE_URL = "http://localhost:3000/api/v1";
+
+export interface AuthSessionHandlers {
+  getAccessToken: () => string | null;
+  onAccessTokenRefreshed: (accessToken: string) => void;
+  onSessionInvalidated: () => void;
+}
+
+interface RetriableRequestConfig extends InternalAxiosRequestConfig {
+  _retry?: boolean;
+}
+
+interface RefreshPayload {
+  accessToken?: unknown;
+}
+
+const AUTH_REFRESH_BYPASS_PATHS = new Set([
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+]);
 
 /*
  * Checks for disallowed ASCII characters in an API base URL:
@@ -76,6 +96,65 @@ export function resolveApiBaseUrl(raw?: string): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
+function extractNormalizedPath(rawUrl?: string): string {
+  if (!rawUrl) {
+    return "";
+  }
+
+  let pathname = rawUrl.trim();
+  if (pathname.startsWith("http://") || pathname.startsWith("https://")) {
+    try {
+      pathname = new URL(pathname).pathname;
+    } catch {
+      return "";
+    }
+  }
+
+  const withoutQuery = pathname.split(/[?#]/, 1)[0] ?? "";
+  const leadingSlash = withoutQuery.startsWith("/")
+    ? withoutQuery
+    : `/${withoutQuery}`;
+  return leadingSlash.replace(/\/+$/, "") || "/";
+}
+
+function isAuthRefreshBypassPath(url?: string): boolean {
+  const normalized = extractNormalizedPath(url);
+  for (const bypassPath of AUTH_REFRESH_BYPASS_PATHS) {
+    if (normalized === bypassPath || normalized.endsWith(bypassPath)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+let sessionHandlers: AuthSessionHandlers = {
+  getAccessToken: () => null,
+  onAccessTokenRefreshed: () => {},
+  onSessionInvalidated: () => {},
+};
+let refreshInFlight: Promise<string> | null = null;
+let sessionEpoch = 0;
+
+/** Registers Redux session callbacks cleanly without introducing store/client circular imports. */
+export function bindAuthSession(handlers: AuthSessionHandlers): void {
+  sessionHandlers = handlers;
+}
+
+/** Clears active refresh promise and advances epoch so stale in-flight refreshes cannot revive logged-out sessions. */
+export function resetAuthRefreshState(): void {
+  sessionEpoch += 1;
+  refreshInFlight = null;
+}
+
+function invalidateSessionForEpoch(expectedEpoch: number): void {
+  if (sessionEpoch !== expectedEpoch) {
+    return;
+  }
+  sessionEpoch += 1;
+  refreshInFlight = null;
+  sessionHandlers.onSessionInvalidated();
+}
+
 export const apiClient: AxiosInstance = axios.create({
   baseURL: resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL),
   withCredentials: true,
@@ -85,3 +164,86 @@ export const apiClient: AxiosInstance = axios.create({
     Accept: "application/json",
   },
 });
+
+function refreshAccessTokenSingleFlight(requestEpoch: number): Promise<string> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  const promise = apiClient
+    .post<RefreshPayload>("/auth/refresh")
+    .then((response) => {
+      const token = response.data?.accessToken;
+      if (typeof token !== "string" || token.trim().length === 0) {
+        throw new Error("Refresh response did not include an access token");
+      }
+      if (sessionEpoch !== requestEpoch) {
+        throw new Error("Session was cleared before refresh completed");
+      }
+      sessionHandlers.onAccessTokenRefreshed(token);
+      return token;
+    })
+    .catch((refreshError: unknown) => {
+      invalidateSessionForEpoch(requestEpoch);
+      throw refreshError;
+    })
+    .finally(() => {
+      if (refreshInFlight === promise) {
+        refreshInFlight = null;
+      }
+    });
+
+  refreshInFlight = promise;
+  return promise;
+}
+
+apiClient.interceptors.request.use((config) => {
+  if (isAuthRefreshBypassPath(config.url)) {
+    return config;
+  }
+
+  const accessToken = sessionHandlers.getAccessToken();
+  if (accessToken && accessToken.trim().length > 0) {
+    const headers = AxiosHeaders.from(config.headers);
+    headers.set("Authorization", `Bearer ${accessToken}`);
+    config.headers = headers;
+  }
+
+  return config;
+});
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error: unknown) => {
+    if (!axios.isAxiosError(error) || !error.response || !error.config) {
+      throw error;
+    }
+
+    if (error.response.status !== 401) {
+      throw error;
+    }
+
+    const originalConfig = error.config as RetriableRequestConfig;
+    if (isAuthRefreshBypassPath(originalConfig.url)) {
+      throw error;
+    }
+
+    if (originalConfig._retry) {
+      invalidateSessionForEpoch(sessionEpoch);
+      throw error;
+    }
+
+    const requestEpoch = sessionEpoch;
+    const freshToken = await refreshAccessTokenSingleFlight(requestEpoch);
+    if (sessionEpoch !== requestEpoch) {
+      throw new Error("Session was invalidated prior to retry");
+    }
+
+    originalConfig._retry = true;
+    const headers = AxiosHeaders.from(originalConfig.headers);
+    headers.set("Authorization", `Bearer ${freshToken}`);
+    originalConfig.headers = headers;
+
+    return apiClient.request(originalConfig);
+  },
+);
