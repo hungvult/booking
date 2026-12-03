@@ -31,7 +31,7 @@ const STAFF_MODULES: readonly DashboardModuleCard[] = [
 const STAFF_POLICY_ITEMS = [
   "Operations workspace admits users holding booking:read_all (STAFF and ADMIN accounts).",
   "Shared capacity slots decrement atomically against concurrent booking requests.",
-  "Exclusive slots block overlapping reservations for the assigned provider.",
+  "Exclusive bookings reserve the full capacity of their target schedule slot; overlapping schedules under the same service remain allowed.",
 ];
 
 export function StaffDashboardPage() {

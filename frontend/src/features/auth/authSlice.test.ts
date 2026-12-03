@@ -248,4 +248,158 @@ describe("authSlice and Redux store session flow", () => {
     testStore.dispatch(sessionCleared());
     expect(testStore.getState().auth.status).toBe("unauthenticated");
   });
+
+  it("ignores stale bootstrapSession resolution or rejection after loginUser starts", async () => {
+    let releaseMe: (() => void) | undefined;
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.url === "/auth/me") {
+        await new Promise<void>((resolve) => {
+          releaseMe = resolve;
+        });
+        throw makeHttpError(config, 401, {
+          statusCode: 401,
+          code: "UNAUTHORIZED",
+          message: "Expired cookie",
+          details: [],
+        });
+      }
+      if (config.url === "/auth/login") {
+        throw makeHttpError(config, 401, {
+          statusCode: 401,
+          code: "INVALID_CREDENTIALS",
+          message: "Invalid email or password",
+          details: [],
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+    apiClient.defaults.adapter = adapter;
+
+    const testStore = createAppStore({ bindClient: true });
+    const bootPromise = testStore.dispatch(bootstrapSession());
+    await vi.waitFor(() => expect(releaseMe).toBeDefined());
+
+    await testStore.dispatch(
+      loginUser({ email: "staff@booking.local", password: "wrong" }),
+    );
+    expect(testStore.getState().auth.error?.code).toBe("INVALID_CREDENTIALS");
+
+    releaseMe?.();
+    await bootPromise;
+
+    expect(testStore.getState().auth.error?.code).toBe("INVALID_CREDENTIALS");
+    expect(testStore.getState().auth.status).toBe("unauthenticated");
+  });
+
+  it("ignores delayed bootstrapSession fulfillment after another account logs in", async () => {
+    let releaseMe: (() => void) | undefined;
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.url === "/auth/me") {
+        await new Promise<void>((resolve) => {
+          releaseMe = resolve;
+        });
+        return makeResponse(config, 200, {
+          id: "u-stale",
+          email: "stale@booking.local",
+          fullName: "Stale Cookie User",
+          role: "CUSTOMER",
+          permissions: [...ROLE_PERMISSIONS.CUSTOMER],
+        });
+      }
+      if (config.url === "/auth/login") {
+        return makeResponse(config, 200, {
+          user: {
+            id: "u-admin",
+            email: "admin@booking.local",
+            fullName: "System Admin",
+            role: "ADMIN",
+            permissions: [...ROLE_PERMISSIONS.ADMIN],
+          },
+          accessToken: "admin-jwt",
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+    apiClient.defaults.adapter = adapter;
+
+    const testStore = createAppStore({ bindClient: true });
+    const bootPromise = testStore.dispatch(bootstrapSession());
+    await vi.waitFor(() => expect(releaseMe).toBeDefined());
+
+    await testStore.dispatch(
+      loginUser({ email: "admin@booking.local", password: "ValidPassword1!" }),
+    );
+    releaseMe?.();
+    await bootPromise;
+
+    expect(testStore.getState().auth.user?.email).toBe("admin@booking.local");
+    expect(testStore.getState().auth.accessToken).toBe("admin-jwt");
+  });
+
+  it("serializes logoutUser after an in-flight /auth/refresh so cookie clear runs last", async () => {
+    const timeline: string[] = [];
+    let releaseRefresh: (() => void) | undefined;
+
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.url === "/users") {
+        throw makeHttpError(config, 401, {
+          statusCode: 401,
+          code: "INVALID_TOKEN",
+          message: "Expired",
+          details: [],
+        });
+      }
+      if (config.url === "/auth/refresh") {
+        timeline.push("refresh:start");
+        await new Promise<void>((resolve) => {
+          releaseRefresh = resolve;
+        });
+        timeline.push("refresh:end");
+        return makeResponse(config, 200, { accessToken: "rotated-after-wait" });
+      }
+      if (config.url === "/auth/logout") {
+        timeline.push(`logout:${String(config.headers.get("Authorization"))}`);
+        return makeResponse(config, 204, null);
+      }
+      throw makeHttpError(config, 404, {});
+    };
+    apiClient.defaults.adapter = adapter;
+
+    const testStore = createAppStore({
+      bindClient: true,
+      preloadedState: {
+        auth: {
+          status: "authenticated",
+          user: {
+            id: "u-admin",
+            email: "admin@booking.local",
+            fullName: "System Admin",
+            role: "ADMIN",
+            permissions: [...ROLE_PERMISSIONS.ADMIN],
+          },
+          accessToken: "old-token",
+          isSubmitting: false,
+          error: null,
+        },
+      },
+    });
+
+    const failingCall = apiClient.get("/users").catch(() => undefined);
+    await vi.waitFor(() => expect(releaseRefresh).toBeDefined());
+
+    const logoutPromise = testStore.dispatch(logoutUser());
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(timeline).toEqual(["refresh:start"]);
+
+    releaseRefresh?.();
+    await Promise.all([logoutPromise, failingCall]);
+
+    expect(timeline).toEqual([
+      "refresh:start",
+      "refresh:end",
+      "logout:Bearer rotated-after-wait",
+    ]);
+    expect(testStore.getState().auth.status).toBe("unauthenticated");
+    expect(testStore.getState().auth.accessToken).toBeNull();
+  });
 });

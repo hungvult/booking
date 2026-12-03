@@ -87,9 +87,12 @@ export function ProtectedLayout() {
       )}
 
       <aside
+        id="workspace-sidebar"
         aria-label="Workspace navigation"
-        className={`fixed inset-y-0 left-0 z-40 flex w-[240px] shrink-0 flex-col border-r border-[var(--border-rule)] bg-[var(--bg-surface)] transition-transform min-[961px]:static min-[961px]:translate-x-0 ${
-          drawerOpen ? "translate-x-0" : "-translate-x-full"
+        className={`fixed inset-y-0 left-0 z-40 flex w-[240px] shrink-0 flex-col border-r border-[var(--border-rule)] bg-[var(--bg-surface)] transition-transform min-[961px]:visible min-[961px]:pointer-events-auto min-[961px]:static min-[961px]:translate-x-0 ${
+          drawerOpen
+            ? "visible pointer-events-auto translate-x-0"
+            : "max-[960px]:invisible max-[960px]:pointer-events-none -translate-x-full"
         }`}
       >
         <div className="flex h-16 items-center justify-between border-b border-[var(--border-rule)] px-4">
@@ -157,6 +160,7 @@ export function ProtectedLayout() {
                   )
                 }
                 aria-label="Open navigation"
+                aria-controls="workspace-sidebar"
                 aria-expanded={drawerOpen}
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] min-[961px]:hidden"
               >

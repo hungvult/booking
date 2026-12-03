@@ -3,7 +3,6 @@ import type {
   AuthResponse,
   AuthUser,
   LoginPayload,
-  RefreshResponse,
   RegisterPayload,
 } from "./authTypes";
 
@@ -24,13 +23,14 @@ export async function registerRequest(
   return response.data;
 }
 
-export async function refreshRequest(): Promise<RefreshResponse> {
-  const response = await apiClient.post<RefreshResponse>("/auth/refresh");
-  return response.data;
-}
-
-export async function logoutRequest(): Promise<void> {
-  await apiClient.post("/auth/logout");
+export async function logoutRequest(
+  accessTokenOverride?: string | null,
+): Promise<void> {
+  await apiClient.post("/auth/logout", undefined, {
+    headers: accessTokenOverride
+      ? { Authorization: `Bearer ${accessTokenOverride}` }
+      : undefined,
+  });
 }
 
 export async function fetchMeRequest(): Promise<AuthUser> {

@@ -134,6 +134,7 @@ let sessionHandlers: AuthSessionHandlers = {
 };
 let refreshInFlight: Promise<string> | null = null;
 let sessionEpoch = 0;
+let logoutInProgress = false;
 
 /** Registers Redux session callbacks cleanly without introducing store/client circular imports. */
 export function bindAuthSession(handlers: AuthSessionHandlers): void {
@@ -144,6 +145,30 @@ export function bindAuthSession(handlers: AuthSessionHandlers): void {
 export function resetAuthRefreshState(): void {
   sessionEpoch += 1;
   refreshInFlight = null;
+  logoutInProgress = false;
+}
+
+/** Coordinates logout behind any active /auth/refresh so cookie clearing executes last cleanly. */
+export async function beginLogoutSession(): Promise<string | null> {
+  logoutInProgress = true;
+  const inflight = refreshInFlight;
+  if (!inflight) {
+    return null;
+  }
+
+  try {
+    const rotatedToken = await inflight;
+    return typeof rotatedToken === "string" && rotatedToken.trim().length > 0
+      ? rotatedToken
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLogoutEndpoint(url?: string): boolean {
+  const normalized = extractNormalizedPath(url);
+  return normalized === "/auth/logout" || normalized.endsWith("/auth/logout");
 }
 
 function invalidateSessionForEpoch(expectedEpoch: number): void {
@@ -225,6 +250,10 @@ apiClient.interceptors.response.use(
 
     const originalConfig = error.config as RetriableRequestConfig;
     if (isAuthRefreshBypassPath(originalConfig.url)) {
+      throw error;
+    }
+
+    if (logoutInProgress && !isLogoutEndpoint(originalConfig.url)) {
       throw error;
     }
 
