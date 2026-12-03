@@ -48,6 +48,7 @@ describe("PermissionsGuard", () => {
   const makeUser = (role: Role): AuthenticatedUser => ({
     id: "11111111-1111-4111-8111-111111111111",
     email: `${role.toLowerCase()}@booking.local`,
+    fullName: `${role} User`,
     role,
     permissions: ROLE_PERMISSIONS[role],
   });

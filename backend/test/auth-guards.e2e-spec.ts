@@ -107,6 +107,7 @@ describe("Global AuthGuardsModule (e2e)", () => {
     findUserUnique.mockResolvedValueOnce({
       id: userId,
       email: "c@b.local",
+      fullName: "Customer User",
       role: Role.CUSTOMER,
       isActive: false,
     });
@@ -122,6 +123,7 @@ describe("Global AuthGuardsModule (e2e)", () => {
     findUserUnique.mockResolvedValueOnce({
       id: userId,
       email: "c@b.local",
+      fullName: "Customer User",
       role: Role.CUSTOMER,
       isActive: true,
     });
@@ -133,6 +135,7 @@ describe("Global AuthGuardsModule (e2e)", () => {
       user: {
         id: userId,
         email: "c@b.local",
+        fullName: "Customer User",
         role: Role.CUSTOMER,
       },
     });
@@ -149,6 +152,7 @@ describe("Global AuthGuardsModule (e2e)", () => {
     findUserUnique.mockResolvedValueOnce({
       id: userId,
       email: "c@b.local",
+      fullName: "Customer User",
       role: Role.CUSTOMER,
       isActive: true,
     });
@@ -164,6 +168,7 @@ describe("Global AuthGuardsModule (e2e)", () => {
     findUserUnique.mockResolvedValueOnce({
       id: userId,
       email: "c@b.local",
+      fullName: "Admin User",
       role: Role.ADMIN,
       isActive: true,
     });

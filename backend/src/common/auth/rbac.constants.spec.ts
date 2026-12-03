@@ -1,11 +1,15 @@
+import { ExecutionContext } from "@nestjs/common";
+import { ROUTE_ARGS_METADATA } from "@nestjs/common/constants";
 import { Reflector } from "@nestjs/core";
 import { Role } from "@prisma/client";
 import {
+  CurrentUser,
   IS_PUBLIC_KEY,
   PERMISSIONS_KEY,
   Public,
   RequirePermissions,
 } from "./auth.decorators";
+import type { AuthenticatedUser } from "./auth.types";
 import { getPermissionsForRole, ROLE_PERMISSIONS } from "./rbac.constants";
 
 @Public()
@@ -17,6 +21,11 @@ class PublicDummyController {
 class ProtectedDummyController {
   @RequirePermissions("user:manage", "service:read")
   manageAction(this: void): void {}
+
+  meAction(
+    this: void,
+    @CurrentUser() _user: AuthenticatedUser | undefined,
+  ): void {}
 }
 
 describe("ROLE_PERMISSIONS and auth decorators", () => {
@@ -78,5 +87,36 @@ describe("ROLE_PERMISSIONS and auth decorators", () => {
         ProtectedDummyController.prototype.manageAction,
       ),
     ).toEqual(["user:manage", "service:read"]);
+  });
+
+  it("extracts request.user cleanly via @CurrentUser() parameter decorator", () => {
+    const metadata = Reflect.getMetadata(
+      ROUTE_ARGS_METADATA,
+      ProtectedDummyController,
+      "meAction",
+    ) as Record<
+      string,
+      { factory: (data: unknown, ctx: ExecutionContext) => unknown }
+    >;
+    const entry = Object.values(metadata)[0];
+    expect(entry).toBeDefined();
+
+    const expectedUser: AuthenticatedUser = {
+      id: "11111111-1111-4111-8111-111111111111",
+      email: "user@booking.local",
+      fullName: "Test User",
+      role: Role.CUSTOMER,
+      permissions: ROLE_PERMISSIONS[Role.CUSTOMER],
+    };
+
+    const withUserCtx = {
+      switchToHttp: () => ({ getRequest: () => ({ user: expectedUser }) }),
+    } as unknown as ExecutionContext;
+    const withoutUserCtx = {
+      switchToHttp: () => ({ getRequest: () => ({}) }),
+    } as unknown as ExecutionContext;
+
+    expect(entry.factory(undefined, withUserCtx)).toEqual(expectedUser);
+    expect(entry.factory(undefined, withoutUserCtx)).toBeUndefined();
   });
 });

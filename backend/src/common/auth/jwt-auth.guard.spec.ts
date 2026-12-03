@@ -211,6 +211,7 @@ describe("JwtAuthGuard", () => {
     const realFindUnique = jest.fn<() => Promise<unknown>>().mockResolvedValue({
       id: userId,
       email: "staff@booking.local",
+      fullName: "Staff Admin",
       role: Role.ADMIN,
       isActive: true,
     });
@@ -237,11 +238,18 @@ describe("JwtAuthGuard", () => {
     await expect(realGuard.canActivate(context)).resolves.toBe(true);
     expect(realFindUnique).toHaveBeenCalledWith({
       where: { id: userId },
-      select: { id: true, email: true, role: true, isActive: true },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+      },
     });
     expect(request.user).toEqual({
       id: userId,
       email: "staff@booking.local",
+      fullName: "Staff Admin",
       role: Role.ADMIN,
       permissions: ROLE_PERMISSIONS[Role.ADMIN],
     });

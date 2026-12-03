@@ -106,7 +106,13 @@ export class JwtAuthGuard implements CanActivate {
 
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
-      select: { id: true, email: true, role: true, isActive: true },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+      },
     });
 
     if (!user || !user.isActive) {
@@ -116,6 +122,7 @@ export class JwtAuthGuard implements CanActivate {
     request.user = {
       id: user.id,
       email: user.email,
+      fullName: user.fullName,
       role: user.role,
       permissions: getPermissionsForRole(user.role),
     };
