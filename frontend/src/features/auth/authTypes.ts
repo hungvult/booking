@@ -51,7 +51,7 @@ export interface AuthUser {
   email: string;
   fullName: string;
   role: AuthRole;
-  permissions: readonly Permission[];
+  permissions: Permission[];
 }
 
 export interface AuthResponse {

@@ -4,7 +4,7 @@ export interface ApiErrorInfo {
   statusCode: number | null;
   code: string;
   message: string;
-  details: readonly string[];
+  details: string[];
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -17,7 +17,7 @@ function nonEmptyString(value: unknown): string | undefined {
     : undefined;
 }
 
-function normalizeDetails(value: unknown): readonly string[] {
+function normalizeDetails(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
   }
