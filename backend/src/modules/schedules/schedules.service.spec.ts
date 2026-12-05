@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
-import { BookingMode } from "@prisma/client";
+import { BookingMode, Prisma } from "@prisma/client";
 import type { PrismaService } from "../../common/prisma/prisma.service";
 import { SchedulesService } from "./schedules.service";
 
@@ -125,6 +125,8 @@ describe("SchedulesService", () => {
       durationMinutes: 90,
       capacity: 6,
       isActive: true,
+      provider: { isActive: true },
+      category: { isActive: true },
     });
     mockPrisma.schedule.create.mockResolvedValueOnce(
       makeScheduleRow({
@@ -153,7 +155,7 @@ describe("SchedulesService", () => {
     );
   });
 
-  it("rejects inactive service and inverted time windows on create", async () => {
+  it("rejects inactive service, inactive provider, inactive category, and inverted time windows on create", async () => {
     mockPrisma.service.findUnique.mockResolvedValueOnce(null);
     await expect(
       service.create({
@@ -167,6 +169,8 @@ describe("SchedulesService", () => {
       durationMinutes: 60,
       capacity: 10,
       isActive: false,
+      provider: { isActive: true },
+      category: { isActive: true },
     });
     await expect(
       service.create({
@@ -180,6 +184,38 @@ describe("SchedulesService", () => {
       durationMinutes: 60,
       capacity: 10,
       isActive: true,
+      provider: { isActive: false },
+      category: { isActive: true },
+    });
+    await expect(
+      service.create({
+        serviceId: SERVICE_ID,
+        startTime: "2027-01-10T09:00:00.000Z",
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    mockPrisma.service.findUnique.mockResolvedValueOnce({
+      id: SERVICE_ID,
+      durationMinutes: 60,
+      capacity: 10,
+      isActive: true,
+      provider: { isActive: true },
+      category: { isActive: false },
+    });
+    await expect(
+      service.create({
+        serviceId: SERVICE_ID,
+        startTime: "2027-01-10T09:00:00.000Z",
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    mockPrisma.service.findUnique.mockResolvedValueOnce({
+      id: SERVICE_ID,
+      durationMinutes: 60,
+      capacity: 10,
+      isActive: true,
+      provider: { isActive: true },
+      category: { isActive: true },
     });
     await expect(
       service.create({
@@ -215,7 +251,6 @@ describe("SchedulesService", () => {
     const updated = await service.update(SCHEDULE_ID, { capacity: 12 });
     expect(updated.remainingSeats).toBe(8);
 
-    mockPrisma.schedule.findUnique.mockResolvedValueOnce({ id: SCHEDULE_ID });
     mockPrisma.schedule.update.mockResolvedValueOnce(
       makeScheduleRow({ isActive: false }),
     );
@@ -223,5 +258,15 @@ describe("SchedulesService", () => {
       isActive: false,
     });
     expect(toggled.availability).toBe("DISABLED");
+
+    mockPrisma.schedule.update.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("missing", {
+        code: "P2025",
+        clientVersion: "6.19.3",
+      }),
+    );
+    await expect(
+      service.updateStatus(SCHEDULE_ID, { isActive: true }),
+    ).rejects.toThrow(NotFoundException);
   });
 });

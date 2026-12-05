@@ -296,7 +296,6 @@ describe("ServicesService", () => {
     });
     expect(updated.name).toBe("Updated Yoga");
 
-    mockPrisma.service.findUnique.mockResolvedValueOnce({ id: SERVICE_ID });
     mockPrisma.service.update.mockResolvedValueOnce({
       id: SERVICE_ID,
       isActive: false,
@@ -305,5 +304,15 @@ describe("ServicesService", () => {
       isActive: false,
     });
     expect(deactivated.isActive).toBe(false);
+
+    mockPrisma.service.update.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("missing", {
+        code: "P2025",
+        clientVersion: "6.19.3",
+      }),
+    );
+    await expect(
+      service.updateStatus(SERVICE_ID, { isActive: true }),
+    ).rejects.toThrow(NotFoundException);
   });
 });

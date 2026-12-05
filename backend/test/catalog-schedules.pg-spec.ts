@@ -8,6 +8,7 @@ import { App } from "supertest/types";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/common/prisma/prisma.service";
+import { seedCatalogAndSchedules } from "../prisma/seed";
 
 describe("PostgreSQL Catalog & Schedules Integration", () => {
   let moduleRef: TestingModule | undefined;
@@ -43,6 +44,10 @@ describe("PostgreSQL Catalog & Schedules Integration", () => {
       { sub: staffUser.id, type: "access" },
       { secret: process.env.JWT_ACCESS_SECRET, expiresIn: "15m" },
     );
+  });
+
+  beforeEach(async () => {
+    await cleanCatalogOnly(prisma);
   });
 
   afterAll(async () => {
@@ -169,6 +174,30 @@ describe("PostgreSQL Catalog & Schedules Integration", () => {
     expect(serviceDetail.body.upcomingSchedules).toHaveLength(2);
     expect(serviceDetail.body.upcomingSchedules[0].remainingSeats).toBe(1);
   });
+
+  it("runs seedCatalogAndSchedules idempotently across repeat invocations", async () => {
+    await seedCatalogAndSchedules(prisma);
+    await seedCatalogAndSchedules(prisma);
+
+    const [categories, providers, services, schedules] = await Promise.all([
+      prisma.category.count(),
+      prisma.provider.count(),
+      prisma.service.findMany({ select: { bookingMode: true } }),
+      prisma.schedule.count(),
+    ]);
+
+    expect(categories).toBe(3);
+    expect(providers).toBe(3);
+    expect(services).toHaveLength(4);
+    expect(new Set(services.map((s) => s.bookingMode))).toEqual(
+      new Set([
+        BookingMode.SHARED_ONLY,
+        BookingMode.EXCLUSIVE_ONLY,
+        BookingMode.BOTH,
+      ]),
+    );
+    expect(schedules).toBe(7);
+  });
 });
 
 function moduleFixtureInit(moduleRef: TestingModule): INestApplication<App> {
@@ -177,11 +206,15 @@ function moduleFixtureInit(moduleRef: TestingModule): INestApplication<App> {
   return application;
 }
 
-async function cleanCatalogAndUsers(prisma: PrismaService): Promise<void> {
+async function cleanCatalogOnly(prisma: PrismaService): Promise<void> {
   await prisma.schedule.deleteMany();
   await prisma.service.deleteMany();
   await prisma.provider.deleteMany();
   await prisma.category.deleteMany();
+}
+
+async function cleanCatalogAndUsers(prisma: PrismaService): Promise<void> {
+  await cleanCatalogOnly(prisma);
   await prisma.refreshToken.deleteMany();
   await prisma.user.deleteMany();
 }

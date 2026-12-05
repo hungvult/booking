@@ -127,5 +127,12 @@ describe("Services DTOs", () => {
         { type: "query", metatype: PublicListServicesQueryDto },
       ),
     ).rejects.toThrow();
+
+    await expect(
+      pipe.transform(
+        { minPrice: "" },
+        { type: "query", metatype: PublicListServicesQueryDto },
+      ),
+    ).rejects.toThrow();
   });
 });

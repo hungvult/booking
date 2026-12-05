@@ -1,12 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import {
-  IsInt,
-  IsISO8601,
-  IsUUID,
-  Max,
-  Min,
-  ValidateIf,
-} from "class-validator";
+import { IsInt, IsUUID, Max, Min, ValidateIf } from "class-validator";
+import { IsExplicitTimezoneIso8601 } from "../../../common/utils/dto.util";
 import { MAX_SERVICE_CAPACITY } from "../../services/dto/create-service.dto";
 
 export class CreateScheduleDto {
@@ -19,7 +13,7 @@ export class CreateScheduleDto {
     format: "date-time",
     example: "2027-01-10T09:00:00.000Z",
   })
-  @IsISO8601({ strict: true })
+  @IsExplicitTimezoneIso8601()
   startTime!: string;
 
   @ApiPropertyOptional({
@@ -30,7 +24,7 @@ export class CreateScheduleDto {
       "Optional explicit slot end timestamp; defaults to startTime + service.durationMinutes",
   })
   @ValidateIf((_, value: unknown) => value !== undefined)
-  @IsISO8601({ strict: true })
+  @IsExplicitTimezoneIso8601()
   endTime?: string;
 
   @ApiPropertyOptional({

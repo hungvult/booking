@@ -126,7 +126,6 @@ describe("ProvidersService", () => {
     });
     expect(updated.name).toBe("Metro Sports");
 
-    mockPrisma.provider.findUnique.mockResolvedValueOnce({ id: PROVIDER_ID });
     mockPrisma.provider.update.mockResolvedValueOnce({
       id: PROVIDER_ID,
       name: "Metro Sports",
@@ -139,5 +138,15 @@ describe("ProvidersService", () => {
       isActive: false,
     });
     expect(toggled.isActive).toBe(false);
+
+    mockPrisma.provider.update.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("missing", {
+        code: "P2025",
+        clientVersion: "6.19.3",
+      }),
+    );
+    await expect(
+      service.updateStatus(PROVIDER_ID, { isActive: true }),
+    ).rejects.toThrow(NotFoundException);
   });
 });

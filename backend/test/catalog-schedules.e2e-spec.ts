@@ -3,7 +3,7 @@ import { INestApplication } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { SwaggerModule } from "@nestjs/swagger";
 import { Test, TestingModule } from "@nestjs/testing";
-import { BookingMode, Role } from "@prisma/client";
+import { BookingMode, Prisma, Role } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { App } from "supertest/types";
@@ -65,6 +65,17 @@ interface MemSchedule {
   updatedAt: Date;
 }
 
+function notFoundPrismaError(): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError("Record not found", {
+    code: "P2025",
+    clientVersion: "6.19.3",
+  });
+}
+
+function paginate<T>(rows: T[], skip = 0, take = rows.length): T[] {
+  return rows.slice(skip, skip + take);
+}
+
 function createCatalogPrismaDouble() {
   const users: MemUser[] = [
     {
@@ -100,6 +111,141 @@ function createCatalogPrismaDouble() {
     ),
   });
 
+  const filterCategories = (where?: {
+    isActive?: boolean;
+    OR?: Array<{ name?: { contains: string }; slug?: { contains: string } }>;
+  }) =>
+    categories.filter((c) => {
+      if (where?.isActive !== undefined && c.isActive !== where.isActive)
+        return false;
+      if (where?.OR) {
+        const needle = (
+          where.OR[0]?.name?.contains ??
+          where.OR[1]?.slug?.contains ??
+          ""
+        ).toLowerCase();
+        return (
+          c.name.toLowerCase().includes(needle) ||
+          c.slug.toLowerCase().includes(needle)
+        );
+      }
+      return true;
+    });
+
+  const filterProviders = (where?: {
+    isActive?: boolean;
+    OR?: Array<{ name?: { contains: string }; address?: { contains: string } }>;
+  }) =>
+    providers.filter((p) => {
+      if (where?.isActive !== undefined && p.isActive !== where.isActive)
+        return false;
+      if (where?.OR) {
+        const needle = (
+          where.OR[0]?.name?.contains ??
+          where.OR[1]?.address?.contains ??
+          ""
+        ).toLowerCase();
+        return (
+          p.name.toLowerCase().includes(needle) ||
+          (p.address ?? "").toLowerCase().includes(needle)
+        );
+      }
+      return true;
+    });
+
+  const filterServices = (where?: {
+    isActive?: boolean;
+    categoryId?: string;
+    providerId?: string;
+    bookingMode?: BookingMode;
+    price?: { gte?: number; lte?: number };
+    provider?: { isActive?: boolean };
+    category?: { isActive?: boolean; slug?: { equals: string } };
+    OR?: Array<{ name?: { contains: string } }>;
+  }) =>
+    services.map(attachServiceRelations).filter((s) => {
+      if (where?.isActive !== undefined && s.isActive !== where.isActive)
+        return false;
+      if (where?.categoryId && s.categoryId !== where.categoryId) return false;
+      if (where?.providerId && s.providerId !== where.providerId) return false;
+      if (where?.bookingMode && s.bookingMode !== where.bookingMode)
+        return false;
+      if (where?.price?.gte !== undefined && s.price < where.price.gte)
+        return false;
+      if (where?.price?.lte !== undefined && s.price > where.price.lte)
+        return false;
+      if (
+        where?.provider?.isActive !== undefined &&
+        s.provider.isActive !== where.provider.isActive
+      )
+        return false;
+      if (
+        where?.category?.isActive !== undefined &&
+        s.category.isActive !== where.category.isActive
+      )
+        return false;
+      if (
+        where?.category?.slug &&
+        s.category.slug.toLowerCase() !==
+          where.category.slug.equals.toLowerCase()
+      )
+        return false;
+      if (where?.OR) {
+        const needle = (where.OR[0]?.name?.contains ?? "").toLowerCase();
+        return (
+          s.name.toLowerCase().includes(needle) ||
+          (s.description ?? "").toLowerCase().includes(needle) ||
+          s.provider.name.toLowerCase().includes(needle) ||
+          s.category.name.toLowerCase().includes(needle)
+        );
+      }
+      return true;
+    });
+
+  const filterSchedules = (where?: {
+    isActive?: boolean;
+    serviceId?: string;
+    startTime?: { gt?: Date; gte?: Date; lte?: Date };
+    service?: {
+      isActive?: boolean;
+      providerId?: string;
+      provider?: { isActive?: boolean };
+      category?: { isActive?: boolean };
+    };
+  }) =>
+    schedules.map(attachScheduleRelations).filter((slot) => {
+      if (where?.isActive !== undefined && slot.isActive !== where.isActive)
+        return false;
+      if (where?.serviceId && slot.serviceId !== where.serviceId) return false;
+      if (where?.startTime?.gt && slot.startTime <= where.startTime.gt)
+        return false;
+      if (where?.startTime?.gte && slot.startTime < where.startTime.gte)
+        return false;
+      if (where?.startTime?.lte && slot.startTime > where.startTime.lte)
+        return false;
+      if (
+        where?.service?.isActive !== undefined &&
+        slot.service.isActive !== where.service.isActive
+      )
+        return false;
+      if (
+        where?.service?.providerId &&
+        slot.service.providerId !== where.service.providerId
+      )
+        return false;
+      if (
+        where?.service?.provider?.isActive !== undefined &&
+        slot.service.provider.isActive !== where.service.provider.isActive
+      )
+        return false;
+      if (
+        where?.service?.category?.isActive !== undefined &&
+        slot.service.category.isActive !== where.service.category.isActive
+      )
+        return false;
+      return true;
+    });
+
   const api = {
     checkConnection: jest.fn(async () => undefined),
     $queryRaw: jest.fn(async () => []),
@@ -114,17 +260,16 @@ function createCatalogPrismaDouble() {
       ),
     },
     category: {
-      findMany: jest.fn(async ({ where }: { where?: { isActive?: boolean } }) =>
-        categories.filter(
-          (c) => where?.isActive === undefined || c.isActive === where.isActive,
-        ),
+      findMany: jest.fn(
+        async (args?: {
+          where?: Parameters<typeof filterCategories>[0];
+          skip?: number;
+          take?: number;
+        }) => paginate(filterCategories(args?.where), args?.skip, args?.take),
       ),
       count: jest.fn(
-        async ({ where }: { where?: { isActive?: boolean } }) =>
-          categories.filter(
-            (c) =>
-              where?.isActive === undefined || c.isActive === where.isActive,
-          ).length,
+        async (args?: { where?: Parameters<typeof filterCategories>[0] }) =>
+          filterCategories(args?.where).length,
       ),
       findFirst: jest.fn(
         async ({
@@ -186,24 +331,24 @@ function createCatalogPrismaDouble() {
           where: { id: string };
           data: Partial<MemCategory>;
         }) => {
-          const row = categories.find((c) => c.id === where.id)!;
+          const row = categories.find((c) => c.id === where.id);
+          if (!row) throw notFoundPrismaError();
           Object.assign(row, data, { updatedAt: new Date() });
           return row;
         },
       ),
     },
     provider: {
-      findMany: jest.fn(async ({ where }: { where?: { isActive?: boolean } }) =>
-        providers.filter(
-          (p) => where?.isActive === undefined || p.isActive === where.isActive,
-        ),
+      findMany: jest.fn(
+        async (args?: {
+          where?: Parameters<typeof filterProviders>[0];
+          skip?: number;
+          take?: number;
+        }) => paginate(filterProviders(args?.where), args?.skip, args?.take),
       ),
       count: jest.fn(
-        async ({ where }: { where?: { isActive?: boolean } }) =>
-          providers.filter(
-            (p) =>
-              where?.isActive === undefined || p.isActive === where.isActive,
-          ).length,
+        async (args?: { where?: Parameters<typeof filterProviders>[0] }) =>
+          filterProviders(args?.where).length,
       ),
       findFirst: jest.fn(
         async ({
@@ -261,7 +406,8 @@ function createCatalogPrismaDouble() {
           where: { id: string };
           data: Partial<MemProvider>;
         }) => {
-          const row = providers.find((p) => p.id === where.id)!;
+          const row = providers.find((p) => p.id === where.id);
+          if (!row) throw notFoundPrismaError();
           Object.assign(row, data, { updatedAt: new Date() });
           return row;
         },
@@ -269,59 +415,15 @@ function createCatalogPrismaDouble() {
     },
     service: {
       findMany: jest.fn(
-        async ({
-          where,
-        }: {
-          where?: {
-            isActive?: boolean;
-            provider?: { isActive?: boolean };
-            category?: { isActive?: boolean };
-            bookingMode?: BookingMode;
-          };
-        }) =>
-          services.map(attachServiceRelations).filter((s) => {
-            if (where?.isActive !== undefined && s.isActive !== where.isActive)
-              return false;
-            if (
-              where?.provider?.isActive !== undefined &&
-              s.provider.isActive !== where.provider.isActive
-            )
-              return false;
-            if (
-              where?.category?.isActive !== undefined &&
-              s.category.isActive !== where.category.isActive
-            )
-              return false;
-            if (where?.bookingMode && s.bookingMode !== where.bookingMode)
-              return false;
-            return true;
-          }),
+        async (args?: {
+          where?: Parameters<typeof filterServices>[0];
+          skip?: number;
+          take?: number;
+        }) => paginate(filterServices(args?.where), args?.skip, args?.take),
       ),
       count: jest.fn(
-        async ({
-          where,
-        }: {
-          where?: {
-            isActive?: boolean;
-            provider?: { isActive?: boolean };
-            category?: { isActive?: boolean };
-          };
-        }) =>
-          services.map(attachServiceRelations).filter((s) => {
-            if (where?.isActive !== undefined && s.isActive !== where.isActive)
-              return false;
-            if (
-              where?.provider?.isActive !== undefined &&
-              s.provider.isActive !== where.provider.isActive
-            )
-              return false;
-            if (
-              where?.category?.isActive !== undefined &&
-              s.category.isActive !== where.category.isActive
-            )
-              return false;
-            return true;
-          }).length,
+        async (args?: { where?: Parameters<typeof filterServices>[0] }) =>
+          filterServices(args?.where).length,
       ),
       findFirst: jest.fn(
         async ({
@@ -364,10 +466,10 @@ function createCatalogPrismaDouble() {
           };
         },
       ),
-      findUnique: jest.fn(
-        async ({ where }: { where: { id: string } }) =>
-          services.find((s) => s.id === where.id) ?? null,
-      ),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+        const match = services.find((s) => s.id === where.id);
+        return match ? attachServiceRelations(match) : null;
+      }),
       create: jest.fn(
         async ({
           data,
@@ -393,7 +495,8 @@ function createCatalogPrismaDouble() {
           where: { id: string };
           data: Partial<MemService>;
         }) => {
-          const row = services.find((s) => s.id === where.id)!;
+          const row = services.find((s) => s.id === where.id);
+          if (!row) throw notFoundPrismaError();
           Object.assign(row, data, { updatedAt: new Date() });
           return attachServiceRelations(row);
         },
@@ -401,48 +504,47 @@ function createCatalogPrismaDouble() {
     },
     schedule: {
       findMany: jest.fn(
-        async ({
-          where,
-        }: {
-          where?: { isActive?: boolean; serviceId?: string };
-        }) =>
-          schedules.map(attachScheduleRelations).filter((slot) => {
-            if (
-              where?.isActive !== undefined &&
-              slot.isActive !== where.isActive
-            )
-              return false;
-            if (where?.serviceId && slot.serviceId !== where.serviceId)
-              return false;
-            return true;
-          }),
+        async (args?: {
+          where?: Parameters<typeof filterSchedules>[0];
+          skip?: number;
+          take?: number;
+        }) => paginate(filterSchedules(args?.where), args?.skip, args?.take),
       ),
       count: jest.fn(
+        async (args?: { where?: Parameters<typeof filterSchedules>[0] }) =>
+          filterSchedules(args?.where).length,
+      ),
+      findFirst: jest.fn(
         async ({
           where,
         }: {
-          where?: { isActive?: boolean; serviceId?: string };
-        }) =>
-          schedules.filter((slot) => {
-            if (
-              where?.isActive !== undefined &&
-              slot.isActive !== where.isActive
-            )
-              return false;
-            if (where?.serviceId && slot.serviceId !== where.serviceId)
-              return false;
-            return true;
-          }).length,
-      ),
-      findFirst: jest.fn(
-        async ({ where }: { where: { id: string; isActive?: boolean } }) => {
-          const row = schedules.find(
+          where: {
+            id: string;
+            isActive?: boolean;
+            service?: {
+              isActive?: boolean;
+              provider?: { isActive?: boolean };
+              category?: { isActive?: boolean };
+            };
+          };
+        }) => {
+          const match = schedules.find(
             (slot) =>
               slot.id === where.id &&
               (where.isActive === undefined ||
                 slot.isActive === where.isActive),
           );
-          return row ? attachScheduleRelations(row) : null;
+          if (!match) return null;
+          const full = attachScheduleRelations(match);
+          if (
+            where.service?.isActive &&
+            (!full.service.isActive ||
+              !full.service.provider.isActive ||
+              !full.service.category.isActive)
+          ) {
+            return null;
+          }
+          return full;
         },
       ),
       findUnique: jest.fn(
@@ -474,7 +576,8 @@ function createCatalogPrismaDouble() {
           where: { id: string };
           data: Partial<MemSchedule>;
         }) => {
-          const row = schedules.find((slot) => slot.id === where.id)!;
+          const row = schedules.find((slot) => slot.id === where.id);
+          if (!row) throw notFoundPrismaError();
           Object.assign(row, data, { updatedAt: new Date() });
           return attachScheduleRelations(row);
         },
@@ -525,14 +628,35 @@ describe("Catalog & Schedules HTTP/RBAC/Swagger (e2e)", () => {
     if (!app) throw new Error("App not initialized");
     const doc = SwaggerModule.createDocument(app, createSwaggerConfig());
     expect(doc.paths["/api/v1/categories"]).toBeDefined();
+    expect(doc.paths["/api/v1/categories/manage"]).toBeDefined();
     expect(doc.paths["/api/v1/providers"]).toBeDefined();
+    expect(doc.paths["/api/v1/providers/manage"]).toBeDefined();
     expect(doc.paths["/api/v1/services"]).toBeDefined();
+    expect(doc.paths["/api/v1/services/manage"]).toBeDefined();
     expect(doc.paths["/api/v1/schedules"]).toBeDefined();
+    expect(doc.paths["/api/v1/schedules/manage"]).toBeDefined();
   });
 
-  it("enforces RBAC on catalog/schedule authoring and executes end-to-end CRUD + public visibility", async () => {
+  it("enforces RBAC on /manage and write routes and supports full CRUD, filters, and soft deactivation", async () => {
     if (!app) throw new Error("App not initialized");
     const server = app.getHttpServer();
+
+    for (const path of [
+      "/api/v1/categories/manage",
+      "/api/v1/providers/manage",
+      "/api/v1/services/manage",
+      "/api/v1/schedules/manage",
+    ]) {
+      await request(server).get(path).expect(401);
+      await request(server)
+        .get(path)
+        .set("Authorization", `Bearer ${customerToken}`)
+        .expect(403);
+      await request(server)
+        .get(path)
+        .set("Authorization", `Bearer ${staffToken}`)
+        .expect(200);
+    }
 
     await request(server)
       .post("/api/v1/categories")
@@ -547,11 +671,32 @@ describe("Catalog & Schedules HTTP/RBAC/Swagger (e2e)", () => {
       .expect(201);
     expect(catRes.body.slug).toBe("gym-theo-buoi");
 
+    const renamedCat = await request(server)
+      .patch(`/api/v1/categories/${catRes.body.id}`)
+      .set("Authorization", `Bearer ${staffToken}`)
+      .send({ name: "Strength & Gym" })
+      .expect(200);
+    expect(renamedCat.body.slug).toBe("strength-gym");
+
+    await request(server)
+      .get(`/api/v1/categories/${catRes.body.id}`)
+      .expect(200);
+
     const provRes = await request(server)
       .post("/api/v1/providers")
       .set("Authorization", `Bearer ${staffToken}`)
       .send({ name: "Central Pavilion", address: "12 Nguyen Hue" })
       .expect(201);
+
+    await request(server)
+      .patch(`/api/v1/providers/${provRes.body.id}`)
+      .set("Authorization", `Bearer ${staffToken}`)
+      .send({ address: null, phone: "+84 28 3821 0100" })
+      .expect(200);
+
+    await request(server)
+      .get(`/api/v1/providers/${provRes.body.id}`)
+      .expect(200);
 
     const svcRes = await request(server)
       .post("/api/v1/services")
@@ -573,6 +718,12 @@ describe("Catalog & Schedules HTTP/RBAC/Swagger (e2e)", () => {
       .send({ providerId: provRes.body.id })
       .expect(400);
 
+    await request(server)
+      .patch(`/api/v1/services/${svcRes.body.id}`)
+      .set("Authorization", `Bearer ${staffToken}`)
+      .send({ price: 175000, bookingMode: BookingMode.BOTH })
+      .expect(200);
+
     const slotRes = await request(server)
       .post("/api/v1/schedules")
       .set("Authorization", `Bearer ${staffToken}`)
@@ -586,15 +737,43 @@ describe("Catalog & Schedules HTTP/RBAC/Swagger (e2e)", () => {
     expect(slotRes.body.availability).toBe("OPEN");
 
     await request(server)
+      .post("/api/v1/schedules")
+      .set("Authorization", `Bearer ${staffToken}`)
+      .send({
+        serviceId: svcRes.body.id,
+        startTime: "2027-01-15T09:00:00",
+      })
+      .expect(400);
+
+    await request(server)
       .patch(`/api/v1/schedules/${slotRes.body.id}`)
       .set("Authorization", `Bearer ${staffToken}`)
       .send({ serviceId: svcRes.body.id })
       .expect(400);
 
-    const publicServices = await request(server)
-      .get("/api/v1/services")
+    const patchedSlot = await request(server)
+      .patch(`/api/v1/schedules/${slotRes.body.id}`)
+      .set("Authorization", `Bearer ${staffToken}`)
+      .send({ capacity: 12 })
       .expect(200);
-    expect(publicServices.body.data).toHaveLength(1);
+    expect(patchedSlot.body.remainingSeats).toBe(12);
+
+    const filteredServices = await request(server)
+      .get("/api/v1/services")
+      .query({
+        categorySlug: "strength-gym",
+        bookingMode: BookingMode.BOTH,
+        minPrice: 150000,
+        maxPrice: 200000,
+        search: "circuit",
+      })
+      .expect(200);
+    expect(filteredServices.body.data).toHaveLength(1);
+
+    const publicSlot = await request(server)
+      .get(`/api/v1/schedules/${slotRes.body.id}`)
+      .expect(200);
+    expect(publicSlot.body.availability).toBe("OPEN");
 
     await request(server)
       .patch(`/api/v1/services/${svcRes.body.id}/status`)
@@ -602,9 +781,27 @@ describe("Catalog & Schedules HTTP/RBAC/Swagger (e2e)", () => {
       .send({ isActive: false })
       .expect(200);
 
+    await request(server).get(`/api/v1/services/${svcRes.body.id}`).expect(404);
+    await request(server)
+      .get(`/api/v1/schedules/${slotRes.body.id}`)
+      .expect(404);
+
     const afterDeactivate = await request(server)
       .get("/api/v1/services")
       .expect(200);
     expect(afterDeactivate.body.data).toHaveLength(0);
+
+    const manageServices = await request(server)
+      .get("/api/v1/services/manage")
+      .set("Authorization", `Bearer ${staffToken}`)
+      .query({ isActive: "false" })
+      .expect(200);
+    expect(manageServices.body.data).toHaveLength(1);
+
+    await request(server)
+      .patch("/api/v1/schedules/99999999-9999-4999-8999-999999999999/status")
+      .set("Authorization", `Bearer ${staffToken}`)
+      .send({ isActive: false })
+      .expect(404);
   });
 });

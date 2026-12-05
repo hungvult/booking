@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty } from "@nestjs/swagger";
 import { BookingMode } from "@prisma/client";
 import { PaginationMetaDto } from "../../../common/dto/pagination.dto";
 import type { ScheduleAvailability } from "../../../common/utils/schedule-availability.util";
@@ -85,10 +85,10 @@ export class ScheduleSummaryDto {
   @ApiProperty({ type: () => ScheduleServiceRefDto })
   service!: ScheduleServiceRefDto;
 
-  @ApiPropertyOptional({ type: String, format: "date-time" })
+  @ApiProperty({ type: String, format: "date-time" })
   createdAt!: Date;
 
-  @ApiPropertyOptional({ type: String, format: "date-time" })
+  @ApiProperty({ type: String, format: "date-time" })
   updatedAt!: Date;
 }
 

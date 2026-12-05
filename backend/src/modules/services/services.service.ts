@@ -146,15 +146,12 @@ export class ServicesService {
     const providerId = dto.providerId.toLowerCase();
     const categoryId = dto.categoryId.toLowerCase();
 
-    const [provider, category] = await Promise.all([
+    const [provider] = await Promise.all([
       this.prisma.provider.findUnique({
         where: { id: providerId },
         select: { id: true, isActive: true },
       }),
-      this.prisma.category.findUnique({
-        where: { id: categoryId },
-        select: { id: true, isActive: true },
-      }),
+      this.assertAssignableCategory(categoryId),
     ]);
 
     if (!provider) {
@@ -167,18 +164,6 @@ export class ServicesService {
       throw new BadRequestException({
         code: "INACTIVE_PROVIDER",
         message: "Cannot assign service to an inactive provider",
-      });
-    }
-    if (!category) {
-      throw new NotFoundException({
-        code: "CATEGORY_NOT_FOUND",
-        message: "Category not found",
-      });
-    }
-    if (!category.isActive) {
-      throw new BadRequestException({
-        code: "INACTIVE_CATEGORY",
-        message: "Cannot assign service to an inactive category",
       });
     }
 
@@ -225,25 +210,7 @@ export class ServicesService {
     let nextCategoryId: string | undefined;
     if (dto.categoryId !== undefined) {
       nextCategoryId = dto.categoryId.toLowerCase();
-      const category = await this.prisma.category.findUnique({
-        where: { id: nextCategoryId },
-        select: { id: true, isActive: true },
-      });
-      if (!category) {
-        throw new NotFoundException({
-          code: "CATEGORY_NOT_FOUND",
-          message: "Category not found",
-        });
-      }
-      if (
-        !category.isActive &&
-        nextCategoryId !== existing.categoryId.toLowerCase()
-      ) {
-        throw new BadRequestException({
-          code: "INACTIVE_CATEGORY",
-          message: "Cannot assign service to an inactive category",
-        });
-      }
+      await this.assertAssignableCategory(nextCategoryId, existing.categoryId);
     }
 
     if (dto.name !== undefined) {
@@ -293,14 +260,6 @@ export class ServicesService {
     dto: UpdateCatalogStatusDto,
   ): Promise<ServiceSummaryDto> {
     const targetId = id.toLowerCase();
-    const existing = await this.prisma.service.findUnique({
-      where: { id: targetId },
-      select: { id: true },
-    });
-
-    if (!existing) {
-      throw this.notFound();
-    }
 
     try {
       return await this.prisma.service.update({
@@ -313,6 +272,31 @@ export class ServicesService {
         throw this.notFound();
       }
       throw error;
+    }
+  }
+
+  private async assertAssignableCategory(
+    categoryId: string,
+    currentCategoryId?: string,
+  ): Promise<void> {
+    const category = await this.prisma.category.findUnique({
+      where: { id: categoryId },
+      select: { id: true, isActive: true },
+    });
+    if (!category) {
+      throw new NotFoundException({
+        code: "CATEGORY_NOT_FOUND",
+        message: "Category not found",
+      });
+    }
+    const isKeepingExistingCategory =
+      currentCategoryId !== undefined &&
+      categoryId === currentCategoryId.toLowerCase();
+    if (!category.isActive && !isKeepingExistingCategory) {
+      throw new BadRequestException({
+        code: "INACTIVE_CATEGORY",
+        message: "Cannot assign service to an inactive category",
+      });
     }
   }
 

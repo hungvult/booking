@@ -145,7 +145,6 @@ describe("CategoriesService", () => {
       NotFoundException,
     );
 
-    mockPrisma.category.findUnique.mockResolvedValueOnce({ id: CAT_ID });
     mockPrisma.category.update.mockResolvedValueOnce({
       id: CAT_ID,
       name: "Outdoor Sports",
@@ -154,5 +153,15 @@ describe("CategoriesService", () => {
     });
     const deactivated = await service.updateStatus(CAT_ID, { isActive: false });
     expect(deactivated.isActive).toBe(false);
+
+    mockPrisma.category.update.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("missing", {
+        code: "P2025",
+        clientVersion: "6.19.3",
+      }),
+    );
+    await expect(
+      service.updateStatus(CAT_ID, { isActive: true }),
+    ).rejects.toThrow(NotFoundException);
   });
 });

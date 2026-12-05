@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty } from "@nestjs/swagger";
 import { PaginationMetaDto } from "../../../common/dto/pagination.dto";
 
 export class ProviderDto {
@@ -25,10 +25,10 @@ export class ProviderDto {
   @ApiProperty({ example: true })
   isActive!: boolean;
 
-  @ApiPropertyOptional({ type: String, format: "date-time" })
+  @ApiProperty({ type: String, format: "date-time" })
   createdAt!: Date;
 
-  @ApiPropertyOptional({ type: String, format: "date-time" })
+  @ApiProperty({ type: String, format: "date-time" })
   updatedAt!: Date;
 }
 

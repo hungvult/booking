@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty } from "@nestjs/swagger";
 import { BookingMode } from "@prisma/client";
 import { PaginationMetaDto } from "../../../common/dto/pagination.dto";
 import type { ScheduleAvailability } from "../../../common/utils/schedule-availability.util";
@@ -10,14 +10,14 @@ export class ServiceProviderRefDto {
   @ApiProperty({ example: "Central Fitness Pavilion" })
   name!: string;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: String,
     nullable: true,
     example: "12 Nguyen Hue, District 1, HCMC",
   })
   address!: string | null;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: String,
     nullable: true,
     example: "+84 28 3821 0100",

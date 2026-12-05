@@ -132,7 +132,6 @@ export class CategoriesService {
     dto: UpdateCatalogStatusDto,
   ): Promise<CategoryDto> {
     const targetId = id.toLowerCase();
-    await this.assertExists(targetId);
 
     try {
       return await this.prisma.category.update({

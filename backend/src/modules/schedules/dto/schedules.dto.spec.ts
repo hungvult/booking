@@ -15,22 +15,53 @@ describe("Schedules DTOs", () => {
     transform: true,
   });
 
-  it("validates CreateScheduleDto with optional endTime and capacity", async () => {
-    const minimal = await pipe.transform(
+  it("validates CreateScheduleDto with explicit timezone timestamps and rejects ambiguous formats", async () => {
+    const minimalUtc = await pipe.transform(
       {
         serviceId: SERVICE_ID,
         startTime: "2027-01-10T09:00:00.000Z",
       },
       { type: "body", metatype: CreateScheduleDto },
     );
-    expect(minimal).toEqual({
+    expect(minimalUtc).toEqual({
       serviceId: SERVICE_ID,
       startTime: "2027-01-10T09:00:00.000Z",
     });
 
+    const withOffset = await pipe.transform(
+      {
+        serviceId: SERVICE_ID,
+        startTime: "2027-01-10T09:00:00+07:00",
+        endTime: "2027-01-10T10:00:00+07:00",
+      },
+      { type: "body", metatype: CreateScheduleDto },
+    );
+    expect(withOffset.startTime).toBe("2027-01-10T09:00:00+07:00");
+
+    const invalidTimestamps = [
+      "2027-01-10",
+      "2027-01-10T09:00:00",
+      "2027-01-10 09:00:00Z",
+      "2027-02-30T09:00:00Z",
+      "not-a-date",
+      " 2027-01-10T09:00:00Z ",
+    ];
+    for (const startTime of invalidTimestamps) {
+      await expect(
+        pipe.transform(
+          { serviceId: SERVICE_ID, startTime },
+          { type: "body", metatype: CreateScheduleDto },
+        ),
+      ).rejects.toThrow();
+    }
+
     await expect(
       pipe.transform(
-        { serviceId: SERVICE_ID, startTime: "not-a-date", capacity: 0 },
+        {
+          serviceId: SERVICE_ID,
+          startTime: "2027-01-10T09:00:00Z",
+          capacity: 0,
+        },
         { type: "body", metatype: CreateScheduleDto },
       ),
     ).rejects.toThrow();
@@ -56,13 +87,20 @@ describe("Schedules DTOs", () => {
 
     await expect(
       pipe.transform(
+        { startTime: "2027-01-10T10:00:00" },
+        { type: "body", metatype: UpdateScheduleDto },
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      pipe.transform(
         { capacity: 0 },
         { type: "body", metatype: UpdateScheduleDto },
       ),
     ).rejects.toThrow();
   });
 
-  it("validates public and manage schedule query filters", async () => {
+  it("validates public and manage schedule query filters and rejects blank timestamps", async () => {
     const publicQuery = await pipe.transform(
       {
         serviceId: SERVICE_ID,
@@ -78,6 +116,20 @@ describe("Schedules DTOs", () => {
       page: 1,
       limit: 10,
     });
+
+    await expect(
+      pipe.transform(
+        { from: "" },
+        { type: "query", metatype: PublicListSchedulesQueryDto },
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      pipe.transform(
+        { to: "   " },
+        { type: "query", metatype: PublicListSchedulesQueryDto },
+      ),
+    ).rejects.toThrow();
 
     const manageQuery = await pipe.transform(
       { isActive: "false" },

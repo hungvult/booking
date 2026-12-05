@@ -50,7 +50,11 @@ export class PublicListServicesQueryDto extends PaginationQueryDto {
   @IsEnum(BookingMode)
   bookingMode?: BookingMode;
 
-  @ApiPropertyOptional({ type: "integer", minimum: 0 })
+  @ApiPropertyOptional({
+    type: "integer",
+    minimum: 0,
+    maximum: MAX_SERVICE_PRICE_VND,
+  })
   @Transform(parseOptionalQueryInteger)
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsInt()
@@ -58,7 +62,11 @@ export class PublicListServicesQueryDto extends PaginationQueryDto {
   @Max(MAX_SERVICE_PRICE_VND)
   minPrice?: number;
 
-  @ApiPropertyOptional({ type: "integer", minimum: 0 })
+  @ApiPropertyOptional({
+    type: "integer",
+    minimum: 0,
+    maximum: MAX_SERVICE_PRICE_VND,
+  })
   @Transform(parseOptionalQueryInteger)
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsInt()

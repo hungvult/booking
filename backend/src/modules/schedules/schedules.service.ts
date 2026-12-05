@@ -147,6 +147,8 @@ export class SchedulesService {
         durationMinutes: true,
         capacity: true,
         isActive: true,
+        provider: { select: { isActive: true } },
+        category: { select: { isActive: true } },
       },
     });
 
@@ -160,6 +162,18 @@ export class SchedulesService {
       throw new BadRequestException({
         code: "INACTIVE_SERVICE",
         message: "Cannot create schedule for an inactive service",
+      });
+    }
+    if (!service.provider.isActive) {
+      throw new BadRequestException({
+        code: "INACTIVE_PROVIDER",
+        message: "Cannot create schedule for an inactive provider",
+      });
+    }
+    if (!service.category.isActive) {
+      throw new BadRequestException({
+        code: "INACTIVE_CATEGORY",
+        message: "Cannot create schedule under an inactive category",
       });
     }
 
@@ -251,14 +265,6 @@ export class SchedulesService {
     dto: UpdateCatalogStatusDto,
   ): Promise<ScheduleSummaryDto> {
     const targetId = id.toLowerCase();
-    const existing = await this.prisma.schedule.findUnique({
-      where: { id: targetId },
-      select: { id: true },
-    });
-
-    if (!existing) {
-      throw this.notFound();
-    }
 
     try {
       const updated = await this.prisma.schedule.update({

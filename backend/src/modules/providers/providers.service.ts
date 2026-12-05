@@ -133,7 +133,6 @@ export class ProvidersService {
     dto: UpdateCatalogStatusDto,
   ): Promise<ProviderDto> {
     const targetId = id.toLowerCase();
-    await this.assertExists(targetId);
 
     try {
       return await this.prisma.provider.update({
