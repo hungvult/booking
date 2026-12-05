@@ -1,23 +1,22 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Role } from "@prisma/client";
 import { Transform } from "class-transformer";
+import { IsBoolean, IsEnum, ValidateIf } from "class-validator";
 import {
-  IsBoolean,
-  IsEnum,
-  IsInt,
-  Max,
-  Min,
-  ValidateIf,
-} from "class-validator";
-import { parseQueryBoolean, parseQueryInteger } from "./users-dto.utils";
+  DEFAULT_LIMIT,
+  DEFAULT_PAGE,
+  MAX_LIMIT,
+  MAX_PAGE,
+  PaginationQueryDto,
+} from "../../../common/dto/pagination.dto";
+import { parseQueryBoolean } from "../../../common/utils/dto.util";
 
-export const DEFAULT_USERS_PAGE = 1;
-export const DEFAULT_USERS_LIMIT = 10;
-export const MAX_USERS_LIMIT = 50;
-// Bounding page keeps `(page - 1) * limit` safely within PostgreSQL INT4 (`2_147_483_647`).
-export const MAX_USERS_PAGE = 1_000_000;
+export const DEFAULT_USERS_PAGE = DEFAULT_PAGE;
+export const DEFAULT_USERS_LIMIT = DEFAULT_LIMIT;
+export const MAX_USERS_LIMIT = MAX_LIMIT;
+export const MAX_USERS_PAGE = MAX_PAGE;
 
-export class ListUsersQueryDto {
+export class ListUsersQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({ enum: Role })
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsEnum(Role)
@@ -28,28 +27,4 @@ export class ListUsersQueryDto {
   @Transform(parseQueryBoolean)
   @IsBoolean()
   isActive?: boolean;
-
-  @ApiPropertyOptional({
-    type: "integer",
-    default: DEFAULT_USERS_PAGE,
-    minimum: 1,
-    maximum: MAX_USERS_PAGE,
-  })
-  @Transform(parseQueryInteger(DEFAULT_USERS_PAGE))
-  @IsInt()
-  @Min(1)
-  @Max(MAX_USERS_PAGE)
-  page: number = DEFAULT_USERS_PAGE;
-
-  @ApiPropertyOptional({
-    type: "integer",
-    default: DEFAULT_USERS_LIMIT,
-    minimum: 1,
-    maximum: MAX_USERS_LIMIT,
-  })
-  @Transform(parseQueryInteger(DEFAULT_USERS_LIMIT))
-  @IsInt()
-  @Min(1)
-  @Max(MAX_USERS_LIMIT)
-  limit: number = DEFAULT_USERS_LIMIT;
 }

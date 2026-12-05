@@ -1,5 +1,8 @@
 import { ApiProperty } from "@nestjs/swagger";
 import { Role } from "@prisma/client";
+import { PaginationMetaDto } from "../../../common/dto/pagination.dto";
+
+export { PaginationMetaDto };
 
 export class UserAccountDto {
   @ApiProperty({ format: "uuid" })
@@ -24,20 +27,6 @@ export class UserSummaryDto extends UserAccountDto {
 
   @ApiProperty({ type: String, format: "date-time" })
   updatedAt!: Date;
-}
-
-export class PaginationMetaDto {
-  @ApiProperty({ type: "integer", example: 1 })
-  total!: number;
-
-  @ApiProperty({ type: "integer", example: 1 })
-  page!: number;
-
-  @ApiProperty({ type: "integer", example: 10 })
-  limit!: number;
-
-  @ApiProperty({ type: "integer", example: 1 })
-  totalPages!: number;
 }
 
 export class PaginatedUsersResponseDto {
