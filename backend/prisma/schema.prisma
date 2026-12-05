@@ -13,6 +13,12 @@ enum Role {
   ADMIN
 }
 
+enum BookingMode {
+  SHARED_ONLY
+  EXCLUSIVE_ONLY
+  BOTH
+}
+
 model User {
   id            String         @id @default(uuid()) @db.Uuid
   email         String         @unique @db.VarChar(255)
@@ -39,4 +45,69 @@ model RefreshToken {
   @@index([userId])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+model Provider {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String    @db.VarChar(160)
+  address   String?   @db.VarChar(255)
+  phone     String?   @db.VarChar(40)
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  services  Service[]
+
+  @@map("providers")
+}
+
+model Category {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String    @db.VarChar(120)
+  slug      String    @unique @db.VarChar(140)
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  services  Service[]
+
+  @@map("categories")
+}
+
+model Service {
+  id              String      @id @default(uuid()) @db.Uuid
+  providerId      String      @map("provider_id") @db.Uuid
+  categoryId      String      @map("category_id") @db.Uuid
+  name            String      @db.VarChar(160)
+  description     String?     @db.Text
+  durationMinutes Int         @map("duration_minutes")
+  price           Int
+  capacity        Int
+  bookingMode     BookingMode @default(SHARED_ONLY) @map("booking_mode")
+  isActive        Boolean     @default(true) @map("is_active")
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  provider        Provider    @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  category        Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  schedules       Schedule[]
+
+  @@index([providerId, isActive])
+  @@index([categoryId, isActive])
+  @@index([isActive, bookingMode])
+  @@map("services")
+}
+
+model Schedule {
+  id          String   @id @default(uuid()) @db.Uuid
+  serviceId   String   @map("service_id") @db.Uuid
+  startTime   DateTime @map("start_time") @db.Timestamptz(3)
+  endTime     DateTime @map("end_time") @db.Timestamptz(3)
+  capacity    Int
+  bookedCount Int      @default(0) @map("booked_count")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  service     Service  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@index([serviceId, startTime, isActive])
+  @@index([startTime, isActive])
+  @@map("schedules")
 }
