@@ -7,6 +7,7 @@ import { AuthModule } from "./modules/auth/auth.module";
 import { CategoriesModule } from "./modules/categories/categories.module";
 import { HealthModule } from "./modules/health/health.module";
 import { ProvidersModule } from "./modules/providers/providers.module";
+import { ServicesModule } from "./modules/services/services.module";
 import { UsersModule } from "./modules/users/users.module";
 
 @Module({
@@ -22,6 +23,7 @@ import { UsersModule } from "./modules/users/users.module";
     CategoriesModule,
     HealthModule,
     ProvidersModule,
+    ServicesModule,
     UsersModule,
   ],
 })
