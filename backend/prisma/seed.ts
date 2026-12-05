@@ -1,4 +1,4 @@
-import { PrismaClient, Role } from "@prisma/client";
+import { BookingMode, PrismaClient, Role } from "@prisma/client";
 import bcrypt from "bcrypt";
 
 const BCRYPT_SALT_ROUNDS = 10;
@@ -9,6 +9,152 @@ interface SeedUserSpec {
   fullName: string;
   role: Role;
 }
+
+interface SeedCategorySpec {
+  name: string;
+  slug: string;
+}
+
+interface SeedProviderSpec {
+  name: string;
+  address: string;
+  phone: string;
+}
+
+interface SeedServiceSpec {
+  providerName: string;
+  categorySlug: string;
+  name: string;
+  description: string;
+  durationMinutes: number;
+  price: number;
+  capacity: number;
+  bookingMode: BookingMode;
+}
+
+interface SeedScheduleSpec {
+  id: string;
+  providerName: string;
+  serviceName: string;
+  offsetHours: number;
+  capacity?: number;
+}
+
+const SEED_CATEGORIES: readonly SeedCategorySpec[] = [
+  { name: "Fitness & Training", slug: "fitness-training" },
+  { name: "Wellness & Spa", slug: "wellness-spa" },
+  { name: "Private Courts & Studios", slug: "private-courts-studios" },
+];
+
+const SEED_PROVIDERS: readonly SeedProviderSpec[] = [
+  {
+    name: "Central Fitness Pavilion",
+    address: "12 Nguyen Hue, District 1, HCMC",
+    phone: "+84 28 3821 0100",
+  },
+  {
+    name: "Serenity Botanical Spa",
+    address: "45 Le Loi, District 1, HCMC",
+    phone: "+84 28 3821 0200",
+  },
+  {
+    name: "Metro Court Club",
+    address: "88 Vo Van Tan, District 3, HCMC",
+    phone: "+84 28 3821 0300",
+  },
+];
+
+const SEED_SERVICES: readonly SeedServiceSpec[] = [
+  {
+    providerName: "Central Fitness Pavilion",
+    categorySlug: "fitness-training",
+    name: "Morning Strength & Mobility Session",
+    description:
+      "Coach-led small-group barbell, kettlebell, and mobility circuit.",
+    durationMinutes: 60,
+    price: 150000,
+    capacity: 12,
+    bookingMode: BookingMode.SHARED_ONLY,
+  },
+  {
+    providerName: "Central Fitness Pavilion",
+    categorySlug: "fitness-training",
+    name: "Guided Reformer Pilates Class",
+    description:
+      "Core alignment and controlled resistance training on studio reformers.",
+    durationMinutes: 50,
+    price: 220000,
+    capacity: 8,
+    bookingMode: BookingMode.SHARED_ONLY,
+  },
+  {
+    providerName: "Serenity Botanical Spa",
+    categorySlug: "wellness-spa",
+    name: "Thermal Herbal Suite",
+    description:
+      "Four-bed botanical steam and aromatherapy suite supporting shared seats or private buyout.",
+    durationMinutes: 60,
+    price: 250000,
+    capacity: 4,
+    bookingMode: BookingMode.BOTH,
+  },
+  {
+    providerName: "Metro Court Club",
+    categorySlug: "private-courts-studios",
+    name: "Private Indoor Court Reservation",
+    description:
+      "Dedicated indoor badminton and pickleball court reserved exclusively per group.",
+    durationMinutes: 90,
+    price: 420000,
+    capacity: 4,
+    bookingMode: BookingMode.EXCLUSIVE_ONLY,
+  },
+];
+
+const SEED_SCHEDULES: readonly SeedScheduleSpec[] = [
+  {
+    id: "10000000-0000-4000-8000-000000000101",
+    providerName: "Central Fitness Pavilion",
+    serviceName: "Morning Strength & Mobility Session",
+    offsetHours: 12,
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000102",
+    providerName: "Central Fitness Pavilion",
+    serviceName: "Morning Strength & Mobility Session",
+    offsetHours: 30,
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000103",
+    providerName: "Central Fitness Pavilion",
+    serviceName: "Guided Reformer Pilates Class",
+    offsetHours: 28,
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000104",
+    providerName: "Serenity Botanical Spa",
+    serviceName: "Thermal Herbal Suite",
+    offsetHours: 10,
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000105",
+    providerName: "Serenity Botanical Spa",
+    serviceName: "Thermal Herbal Suite",
+    offsetHours: 36,
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000106",
+    providerName: "Metro Court Club",
+    serviceName: "Private Indoor Court Reservation",
+    offsetHours: 26,
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000107",
+    providerName: "Metro Court Club",
+    serviceName: "Private Indoor Court Reservation",
+    offsetHours: 50,
+  },
+];
 
 function readEnvOrDefault(name: string, fallback: string): string {
   const value = process.env[name]?.trim();
@@ -48,6 +194,13 @@ function buildDefaultAccounts(): SeedUserSpec[] {
   ];
 }
 
+function nextWholeHourUtc(now: Date): Date {
+  const rounded = new Date(now);
+  rounded.setUTCMinutes(0, 0, 0);
+  rounded.setUTCHours(rounded.getUTCHours() + 1);
+  return rounded;
+}
+
 export async function seedUsers(prisma: PrismaClient): Promise<void> {
   const accounts = buildDefaultAccounts();
 
@@ -76,10 +229,180 @@ export async function seedUsers(prisma: PrismaClient): Promise<void> {
   }
 }
 
+export async function seedCatalogAndSchedules(
+  prisma: PrismaClient,
+): Promise<void> {
+  const categoryIdsBySlug = new Map<string, string>();
+  for (const category of SEED_CATEGORIES) {
+    const existing = await prisma.category.findFirst({
+      where: {
+        OR: [
+          { slug: { equals: category.slug, mode: "insensitive" } },
+          { name: { equals: category.name, mode: "insensitive" } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    const saved = existing
+      ? await prisma.category.update({
+          where: { id: existing.id },
+          data: {
+            name: category.name,
+            slug: category.slug,
+            isActive: true,
+          },
+          select: { id: true },
+        })
+      : await prisma.category.create({
+          data: {
+            name: category.name,
+            slug: category.slug,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+    categoryIdsBySlug.set(category.slug, saved.id);
+  }
+
+  const providerIdsByName = new Map<string, string>();
+  for (const provider of SEED_PROVIDERS) {
+    const existing = await prisma.provider.findFirst({
+      where: { name: { equals: provider.name, mode: "insensitive" } },
+      select: { id: true },
+    });
+
+    const saved = existing
+      ? await prisma.provider.update({
+          where: { id: existing.id },
+          data: {
+            name: provider.name,
+            address: provider.address,
+            phone: provider.phone,
+            isActive: true,
+          },
+          select: { id: true },
+        })
+      : await prisma.provider.create({
+          data: {
+            name: provider.name,
+            address: provider.address,
+            phone: provider.phone,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+    providerIdsByName.set(provider.name, saved.id);
+  }
+
+  const serviceByKey = new Map<
+    string,
+    { id: string; durationMinutes: number; capacity: number }
+  >();
+  for (const service of SEED_SERVICES) {
+    const providerId = providerIdsByName.get(service.providerName);
+    const categoryId = categoryIdsBySlug.get(service.categorySlug);
+    if (!providerId || !categoryId) {
+      throw new Error(
+        `Missing catalog dependency for service "${service.name}"`,
+      );
+    }
+
+    const existing = await prisma.service.findFirst({
+      where: {
+        providerId,
+        name: { equals: service.name, mode: "insensitive" },
+      },
+      select: { id: true },
+    });
+
+    const saved = existing
+      ? await prisma.service.update({
+          where: { id: existing.id },
+          data: {
+            categoryId,
+            name: service.name,
+            description: service.description,
+            durationMinutes: service.durationMinutes,
+            price: service.price,
+            capacity: service.capacity,
+            bookingMode: service.bookingMode,
+            isActive: true,
+          },
+          select: { id: true, durationMinutes: true, capacity: true },
+        })
+      : await prisma.service.create({
+          data: {
+            providerId,
+            categoryId,
+            name: service.name,
+            description: service.description,
+            durationMinutes: service.durationMinutes,
+            price: service.price,
+            capacity: service.capacity,
+            bookingMode: service.bookingMode,
+            isActive: true,
+          },
+          select: { id: true, durationMinutes: true, capacity: true },
+        });
+
+    serviceByKey.set(`${service.providerName}::${service.name}`, saved);
+  }
+
+  const now = new Date();
+  const baseUtc = nextWholeHourUtc(now);
+  for (const slot of SEED_SCHEDULES) {
+    const service = serviceByKey.get(
+      `${slot.providerName}::${slot.serviceName}`,
+    );
+    if (!service) {
+      throw new Error(`Missing service for schedule "${slot.serviceName}"`);
+    }
+
+    const startTime = new Date(
+      baseUtc.getTime() + slot.offsetHours * 60 * 60 * 1000,
+    );
+    const endTime = new Date(
+      startTime.getTime() + service.durationMinutes * 60 * 1000,
+    );
+    const capacity = slot.capacity ?? service.capacity;
+
+    const existing = await prisma.schedule.findUnique({
+      where: { id: slot.id },
+      select: { id: true, bookedCount: true, startTime: true },
+    });
+
+    if (!existing) {
+      await prisma.schedule.create({
+        data: {
+          id: slot.id,
+          serviceId: service.id,
+          startTime,
+          endTime,
+          capacity,
+          bookedCount: 0,
+          isActive: true,
+        },
+      });
+    } else if (existing.bookedCount === 0 && existing.startTime <= now) {
+      await prisma.schedule.update({
+        where: { id: slot.id },
+        data: {
+          startTime,
+          endTime,
+          capacity,
+          isActive: true,
+        },
+      });
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   try {
     await seedUsers(prisma);
+    await seedCatalogAndSchedules(prisma);
   } finally {
     await prisma.$disconnect();
   }
