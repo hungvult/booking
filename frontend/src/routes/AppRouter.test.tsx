@@ -99,7 +99,13 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
     expect(
       await screen.findByRole("heading", { name: "Customer workspace" }),
     ).toBeInTheDocument();
+    const accountSummary = screen.getByText("Account details");
+    const accountDetails = accountSummary.closest("details");
+    expect(accountDetails).not.toBeNull();
+    expect(accountDetails).not.toHaveAttribute("open");
     expect(screen.getByText("Booking: Read own")).toBeInTheDocument();
+    expect(screen.queryByText(/Wave \d/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/api\/v1\//)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Admin governance" })).toBeNull();
     expect(
       screen.queryByRole("link", { name: "Operations workspace" }),
@@ -226,7 +232,7 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
       expect(store.getState().auth.status).toBe("unauthenticated"),
     );
     expect(
-      await screen.findByRole("heading", { name: "Sign in to Booking" }),
+      await screen.findByRole("heading", { name: "Sign in" }),
     ).toBeInTheDocument();
   });
 });

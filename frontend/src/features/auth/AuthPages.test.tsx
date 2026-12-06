@@ -104,6 +104,11 @@ describe("LoginPage, RegisterPage, and PublicLayout/HomePage", () => {
     const user = userEvent.setup();
     renderWithStore(["/login"]);
 
+    expect(
+      screen.getByRole("heading", { name: "Sign in" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Welcome back.")).toBeInTheDocument();
+
     await user.type(screen.getByLabelText("Email address"), "bad-email");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
@@ -203,6 +208,13 @@ describe("LoginPage, RegisterPage, and PublicLayout/HomePage", () => {
     const user = userEvent.setup();
     renderWithStore(["/register"]);
 
+    expect(
+      screen.getByRole("heading", { name: "Create account" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Book services and check upcoming times."),
+    ).toBeInTheDocument();
+
     await user.type(screen.getByLabelText("Full name"), "Alex Nguyen");
     await user.type(
       screen.getByLabelText("Email address"),
@@ -279,13 +291,40 @@ describe("LoginPage, RegisterPage, and PublicLayout/HomePage", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: "Schedule services and manage availability cleanly",
+        name: "Book trusted local services",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Sample Customer")).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Open workspace" }),
+      screen.getByText(
+        "Browse open times, compare prices, and reserve your spot.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Wave 3/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/HTTP-only/i)).not.toBeInTheDocument();
+
+    const banner = screen.getByRole("banner");
+    expect(
+      within(banner).getByRole("link", { name: "Services" }),
+    ).toBeInTheDocument();
+    expect(
+      within(banner).getByRole("link", { name: "Overview" }),
+    ).toBeInTheDocument();
+    expect(
+      within(banner).queryByRole("link", { name: "Workspaces" }),
+    ).toBeNull();
+    expect(within(banner).queryByRole("link", { name: "Policies" })).toBeNull();
+    expect(within(banner).getByText("Sample Customer")).toBeInTheDocument();
+    expect(
+      within(banner).getByRole("link", { name: "Open workspace" }),
     ).toHaveAttribute("href", "/customer");
+
+    const policySummary = screen.getByText("Cancellation policy");
+    const policyDetails = policySummary.closest("details");
+    expect(policyDetails).not.toBeNull();
+    expect(policyDetails).not.toHaveAttribute("open");
+    await user.click(policySummary);
+    expect(policyDetails).toHaveAttribute("open");
+    expect(policyDetails).toHaveTextContent("50%");
 
     await user.click(screen.getByRole("button", { name: "Sign out" }));
 

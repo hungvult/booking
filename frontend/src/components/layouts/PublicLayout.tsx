@@ -50,20 +50,14 @@ export function PublicLayout() {
                   to="/"
                   className="font-medium text-[var(--ink-primary)] hover:text-[var(--accent)]"
                 >
+                  Services
+                </Link>
+                <Link
+                  to="/#overview"
+                  className="hover:text-[var(--ink-primary)]"
+                >
                   Overview
                 </Link>
-                <a
-                  href="#role-architecture"
-                  className="hover:text-[var(--ink-primary)]"
-                >
-                  Workspaces
-                </a>
-                <a
-                  href="#scheduling-rules"
-                  className="hover:text-[var(--ink-primary)]"
-                >
-                  Policies
-                </a>
               </nav>
             )}
           </div>

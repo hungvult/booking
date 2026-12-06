@@ -1,47 +1,41 @@
 import { RoleDashboardShell } from "./RoleDashboardShell";
-import type { DashboardModuleCard } from "./RoleDashboardShell";
+import type { DashboardActionCard } from "./RoleDashboardShell";
 
-const STAFF_MODULES: readonly DashboardModuleCard[] = [
+const STAFF_CARDS: readonly DashboardActionCard[] = [
   {
-    title: "Catalog and schedule authoring",
-    statusLabel: "Pending Wave 4",
+    title: "Services and providers",
+    description: "Add or update categories, providers, and service listings.",
     tone: "pending",
-    description:
-      "Configure services, providers, booking modes, and open reservation time windows.",
-    endpointOrScope: "Scope: service:manage, provider:manage, schedule:manage",
+    statusLabel: "Coming soon",
   },
   {
-    title: "Reservation queue processing",
-    statusLabel: "Pending Wave 5",
+    title: "Schedules",
+    description: "Open time windows and update seat capacity.",
     tone: "pending",
-    description:
-      "Review pending bookings and transition appointments through CONFIRMED, REJECTED, or CANCELLED.",
-    endpointOrScope: "Scope: booking:read_all, booking:process",
+    statusLabel: "Coming soon",
   },
   {
-    title: "Monthly operational reports",
-    statusLabel: "Pending Wave 5",
+    title: "Bookings and reports",
+    description: "Confirm, complete, or cancel customer reservations.",
     tone: "pending",
-    description:
-      "Inspect reservation volume grouped by lifecycle status and calendar month.",
-    endpointOrScope: "Scope: report:read",
+    statusLabel: "Coming soon",
   },
 ];
 
-const STAFF_POLICY_ITEMS = [
-  "Operations workspace admits users holding booking:read_all (STAFF and ADMIN accounts).",
-  "Shared capacity slots decrement atomically against concurrent booking requests.",
-  "Exclusive bookings reserve the full capacity of their target schedule slot; overlapping schedules under the same service remain allowed.",
+const STAFF_NOTES = [
+  "Shared sessions reserve seats up to slot capacity.",
+  "Private bookings reserve the full capacity of a slot.",
+  "Multiple sessions for the same service can overlap.",
 ];
 
 export function StaffDashboardPage() {
   return (
     <RoleDashboardShell
       title="Operations workspace"
-      subtitle="Staff and admin coordination desk for service catalog setup, slot capacity management, and booking lifecycle processing."
-      moduleCards={STAFF_MODULES}
-      policySummaryTitle="Operational guardrails"
-      policySummaryItems={STAFF_POLICY_ITEMS}
+      subtitle="Manage services, schedules, and daily reservations."
+      actionCards={STAFF_CARDS}
+      notesTitle="Scheduling basics"
+      notesItems={STAFF_NOTES}
     />
   );
 }
