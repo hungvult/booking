@@ -31,6 +31,7 @@ interface MockBookingsPrisma {
 
 const CUSTOMER_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_CUSTOMER_ID = "99999999-9999-4999-8999-999999999999";
+const STAFF_ID = "22222222-2222-4222-8222-222222222222";
 const SERVICE_ID = "33333333-3333-4333-8333-333333333333";
 const SCHEDULE_ID = "44444444-4444-4444-8444-444444444444";
 const BOOKING_ID = "55555555-5555-4555-8555-555555555555";
@@ -722,6 +723,285 @@ describe("BookingsService", () => {
         NotFoundException,
         "BOOKING_NOT_FOUND",
       );
+    });
+  });
+
+  describe("cancelMine", () => {
+    it("throws 404 BOOKING_NOT_FOUND before locking when booking does not exist or belongs to another customer", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValueOnce(null);
+      await expectHttpErrorCode(
+        service.cancelMine(CUSTOMER_ID, BOOKING_ID),
+        NotFoundException,
+        "BOOKING_NOT_FOUND",
+      );
+
+      mockPrisma.booking.findUnique.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        customerId: OTHER_CUSTOMER_ID,
+        scheduleId: SCHEDULE_ID,
+      });
+      await expectHttpErrorCode(
+        service.cancelMine(CUSTOMER_ID, BOOKING_ID),
+        NotFoundException,
+        "BOOKING_NOT_FOUND",
+      );
+
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("acquires schedule FOR UPDATE before booking re-read and cancels PENDING booking with 0% fee", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        customerId: CUSTOMER_ID,
+        scheduleId: SCHEDULE_ID,
+      });
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        status: BookingStatus.PENDING,
+        totalPrice: 300_000n,
+        reservedSeats: 2,
+        schedule: {
+          id: SCHEDULE_ID,
+          startTime: SLOT_START,
+        },
+      });
+      const cancelledAt = BASE_NOW;
+      mockPrisma.booking.update.mockResolvedValueOnce(
+        makeBookingSummaryRow({
+          status: BookingStatus.CANCELLED,
+          cancellationFee: 0n,
+          cancelledById: CUSTOMER_ID,
+          cancelledAt,
+          processedById: null,
+        }),
+      );
+
+      const result = await service.cancelMine(
+        CUSTOMER_ID.toUpperCase(),
+        BOOKING_ID.toUpperCase(),
+      );
+
+      const lockOrder = mockPrisma.$queryRaw.mock.invocationCallOrder[0];
+      const rereadOrder =
+        mockPrisma.booking.findFirst.mock.invocationCallOrder[0];
+      const scheduleUpdateOrder =
+        mockPrisma.schedule.update.mock.invocationCallOrder[0];
+      const bookingUpdateOrder =
+        mockPrisma.booking.update.mock.invocationCallOrder[0];
+
+      expect(lockOrder).toBeLessThan(rereadOrder);
+      expect(rereadOrder).toBeLessThan(scheduleUpdateOrder);
+      expect(scheduleUpdateOrder).toBeLessThan(bookingUpdateOrder);
+
+      expect(mockPrisma.schedule.update).toHaveBeenCalledWith({
+        where: { id: SCHEDULE_ID },
+        data: { bookedCount: { decrement: 2 } },
+      });
+
+      const updateCall = mockPrisma.booking.update.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(updateCall.data).toEqual({
+        status: BookingStatus.CANCELLED,
+        cancellationFee: 0n,
+        cancelledById: CUSTOMER_ID,
+        cancelledAt,
+      });
+      expect("processedById" in updateCall.data).toBe(false);
+      expect(result.status).toBe(BookingStatus.CANCELLED);
+      expect(result.cancellationFee).toBe(0);
+      expect(result.processedById).toBeNull();
+    });
+
+    it("cancels CONFIRMED >= 24h with 0% fee and < 24h with 50% fee while preserving processedById", async () => {
+      // Exact 24h before SLOT_START -> 0% fee
+      const exact24hBefore = new Date(SLOT_START.getTime() - 86_400_000);
+      jest.setSystemTime(exact24hBefore);
+
+      mockPrisma.booking.findUnique.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        customerId: CUSTOMER_ID,
+        scheduleId: SCHEDULE_ID,
+      });
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        status: BookingStatus.CONFIRMED,
+        totalPrice: 150_001n,
+        reservedSeats: 4,
+        schedule: { id: SCHEDULE_ID, startTime: SLOT_START },
+      });
+      mockPrisma.booking.update.mockResolvedValueOnce(
+        makeBookingSummaryRow({
+          status: BookingStatus.CANCELLED,
+          processedById: STAFF_ID,
+          cancelledById: CUSTOMER_ID,
+          cancelledAt: exact24hBefore,
+          totalPrice: 150_001n,
+          cancellationFee: 0n,
+          reservedSeats: 4,
+        }),
+      );
+
+      const freeCancel = await service.cancelMine(CUSTOMER_ID, BOOKING_ID);
+      expect(freeCancel.cancellationFee).toBe(0);
+      expect(freeCancel.processedById).toBe(STAFF_ID);
+
+      // Inside 24h window after lock acquisition -> 50% rounded half-up (75001)
+      const inside24h = new Date(SLOT_START.getTime() - 86_399_999);
+      mockPrisma.booking.findUnique.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        customerId: CUSTOMER_ID,
+        scheduleId: SCHEDULE_ID,
+      });
+      mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+        jest.setSystemTime(inside24h);
+        return [{ id: SCHEDULE_ID }];
+      });
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        status: BookingStatus.CONFIRMED,
+        totalPrice: 150_001n,
+        reservedSeats: 4,
+        schedule: { id: SCHEDULE_ID, startTime: SLOT_START },
+      });
+      mockPrisma.booking.update.mockResolvedValueOnce(
+        makeBookingSummaryRow({
+          status: BookingStatus.CANCELLED,
+          processedById: STAFF_ID,
+          cancelledById: CUSTOMER_ID,
+          cancelledAt: inside24h,
+          totalPrice: 150_001n,
+          cancellationFee: 75_001n,
+          reservedSeats: 4,
+        }),
+      );
+
+      const feeCancel = await service.cancelMine(CUSTOMER_ID, BOOKING_ID);
+      const secondUpdateCall = mockPrisma.booking.update.mock.calls[1][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(secondUpdateCall.data).toEqual({
+        status: BookingStatus.CANCELLED,
+        cancellationFee: 75_001n,
+        cancelledById: CUSTOMER_ID,
+        cancelledAt: inside24h,
+      });
+      expect("processedById" in secondUpdateCall.data).toBe(false);
+      expect(feeCancel.cancellationFee).toBe(75_001);
+      expect(feeCancel.processedById).toBe(STAFF_ID);
+    });
+
+    it("allows cancelling existing bookings on inactive schedule/service/provider/category before startTime", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        customerId: CUSTOMER_ID,
+        scheduleId: SCHEDULE_ID,
+      });
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        status: BookingStatus.PENDING,
+        totalPrice: 300_000n,
+        reservedSeats: 2,
+        schedule: { id: SCHEDULE_ID, startTime: SLOT_START },
+      });
+      mockPrisma.booking.update.mockResolvedValueOnce(
+        makeBookingSummaryRow({
+          status: BookingStatus.CANCELLED,
+          cancelledById: CUSTOMER_ID,
+          cancelledAt: BASE_NOW,
+          schedule: {
+            ...makeBookingSummaryRow().schedule,
+            isActive: false,
+            service: {
+              ...makeBookingSummaryRow().schedule.service,
+              isActive: false,
+              provider: {
+                ...makeBookingSummaryRow().schedule.service.provider,
+                isActive: false,
+              },
+              category: {
+                ...makeBookingSummaryRow().schedule.service.category,
+                isActive: false,
+              },
+            },
+          },
+        }),
+      );
+
+      const result = await service.cancelMine(CUSTOMER_ID, BOOKING_ID);
+      expect(result.status).toBe(BookingStatus.CANCELLED);
+      expect(result.schedule.isActive).toBe(false);
+    });
+
+    it("throws 400 PAST_SCHEDULE_CANCELLATION at or after startTime and 409 INVALID_BOOKING_TRANSITION for terminal states", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        customerId: CUSTOMER_ID,
+        scheduleId: SCHEDULE_ID,
+      });
+      mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+        jest.setSystemTime(SLOT_START);
+        return [{ id: SCHEDULE_ID }];
+      });
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        status: BookingStatus.CONFIRMED,
+        totalPrice: 300_000n,
+        reservedSeats: 2,
+        schedule: { id: SCHEDULE_ID, startTime: SLOT_START },
+      });
+
+      await expectHttpErrorCode(
+        service.cancelMine(CUSTOMER_ID, BOOKING_ID),
+        BadRequestException,
+        "PAST_SCHEDULE_CANCELLATION",
+      );
+
+      jest.setSystemTime(BASE_NOW);
+      for (const terminalStatus of [
+        BookingStatus.CANCELLED,
+        BookingStatus.REJECTED,
+        BookingStatus.COMPLETED,
+      ]) {
+        mockPrisma.booking.findUnique.mockResolvedValueOnce({
+          id: BOOKING_ID,
+          customerId: CUSTOMER_ID,
+          scheduleId: SCHEDULE_ID,
+        });
+        mockPrisma.booking.findFirst.mockResolvedValueOnce({
+          id: BOOKING_ID,
+          status: terminalStatus,
+          totalPrice: 300_000n,
+          reservedSeats: 2,
+          schedule: { id: SCHEDULE_ID, startTime: SLOT_START },
+        });
+
+        await expectHttpErrorCode(
+          service.cancelMine(CUSTOMER_ID, BOOKING_ID),
+          ConflictException,
+          "INVALID_BOOKING_TRANSITION",
+        );
+      }
+
+      expect(mockPrisma.schedule.update).not.toHaveBeenCalled();
+      expect(mockPrisma.booking.update).not.toHaveBeenCalled();
+    });
+
+    it("throws 404 BOOKING_NOT_FOUND if booking disappears before transactional re-read", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValueOnce({
+        id: BOOKING_ID,
+        customerId: CUSTOMER_ID,
+        scheduleId: SCHEDULE_ID,
+      });
+      mockPrisma.booking.findFirst.mockResolvedValueOnce(null);
+
+      await expectHttpErrorCode(
+        service.cancelMine(CUSTOMER_ID, BOOKING_ID),
+        NotFoundException,
+        "BOOKING_NOT_FOUND",
+      );
+      expect(mockPrisma.schedule.update).not.toHaveBeenCalled();
+      expect(mockPrisma.booking.update).not.toHaveBeenCalled();
     });
   });
 });

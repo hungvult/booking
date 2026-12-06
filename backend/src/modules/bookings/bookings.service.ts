@@ -11,6 +11,7 @@ import {
 } from "../../common/dto/pagination.dto";
 import { PrismaService } from "../../common/prisma/prisma.service";
 import {
+  calculateCustomerCancellationFee,
   mapBookingToSummaryDto,
   resolveBookingAllocation,
 } from "./booking-policy.util";
@@ -253,6 +254,85 @@ export class BookingsService {
     }
 
     return mapBookingToSummaryDto(booking);
+  }
+
+  /**
+   * Cancels an owned `PENDING` or `CONFIRMED` booking before `startTime` under `schedules -> bookings`
+   * lock order, releasing reserved seats and preserving `processedById`.
+   */
+  async cancelMine(customerId: string, id: string): Promise<BookingSummaryDto> {
+    const targetId = id.toLowerCase();
+    const normalizedCustomerId = customerId.toLowerCase();
+
+    const found = await this.prisma.booking.findUnique({
+      where: { id: targetId },
+      select: {
+        id: true,
+        customerId: true,
+        scheduleId: true,
+      },
+    });
+
+    if (!found || found.customerId.toLowerCase() !== normalizedCustomerId) {
+      throw this.bookingNotFound();
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<
+        Array<{ id: string }>
+      >`SELECT id FROM schedules WHERE id = ${found.scheduleId}::uuid FOR UPDATE`;
+
+      const booking = await tx.booking.findFirst({
+        where: {
+          id: found.id,
+          customerId: found.customerId,
+        },
+        select: {
+          id: true,
+          status: true,
+          totalPrice: true,
+          reservedSeats: true,
+          schedule: {
+            select: {
+              id: true,
+              startTime: true,
+            },
+          },
+        },
+      });
+
+      if (!booking) {
+        throw this.bookingNotFound();
+      }
+
+      const now = new Date();
+      const cancellationFee = calculateCustomerCancellationFee({
+        status: booking.status,
+        totalPrice: booking.totalPrice,
+        slotStartTime: booking.schedule.startTime,
+        now,
+      });
+
+      await tx.schedule.update({
+        where: { id: booking.schedule.id },
+        data: {
+          bookedCount: { decrement: booking.reservedSeats },
+        },
+      });
+
+      const updated = await tx.booking.update({
+        where: { id: booking.id },
+        data: {
+          status: BookingStatus.CANCELLED,
+          cancellationFee,
+          cancelledById: found.customerId,
+          cancelledAt: now,
+        },
+        select: BOOKING_SUMMARY_SELECT,
+      });
+
+      return mapBookingToSummaryDto(updated);
+    });
   }
 
   private assertActiveBookableSchedule(
