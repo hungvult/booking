@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { PermissionGuard } from "../components/auth/PermissionGuard";
 import { ProtectedLayout } from "../components/layouts/ProtectedLayout";
 import { PublicLayout } from "../components/layouts/PublicLayout";
+import { AdminUsersPage } from "../features/admin/AdminUsersPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
 import { CustomerBookingsPage } from "../features/bookings/CustomerBookingsPage";
@@ -79,6 +80,7 @@ export function AppRouter() {
             element={<PermissionGuard requiredPermissions={["user:manage"]} />}
           >
             <Route path="/admin" element={<AdminDashboardPage />} />
+            <Route path="/admin/users" element={<AdminUsersPage />} />
           </Route>
         </Route>
       </Route>

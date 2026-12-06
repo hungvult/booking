@@ -734,4 +734,78 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
       await screen.findAllByRole("heading", { name: "Access restricted" }),
     ).toHaveLength(2);
   });
+
+  it("mounts /admin/users under ProtectedLayout with end: true on /admin, live Admin dashboard link, and 403 block for staff", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/users") {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    const user = userEvent.setup();
+    renderRouter("/admin", {
+      status: "authenticated",
+      accessToken: "admin-jwt",
+      user: {
+        id: "u-admin",
+        email: "admin@booking.local",
+        fullName: "System Admin",
+        role: "ADMIN",
+        permissions: [...ROLE_PERMISSIONS.ADMIN],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Admin governance" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Coming soon")).toBeNull();
+    expect(screen.getByRole("link", { name: "Manage users" })).toHaveAttribute(
+      "href",
+      "/admin/users",
+    );
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    const adminLink = within(sidebar).getByRole("link", {
+      name: "Admin governance",
+    });
+    const adminUsersLink = within(sidebar).getByRole("link", {
+      name: "User accounts",
+    });
+    expect(adminLink).toHaveAttribute("href", "/admin");
+    expect(adminLink).toHaveAttribute("aria-current", "page");
+    expect(adminUsersLink).toHaveAttribute("href", "/admin/users");
+    expect(adminUsersLink).not.toHaveAttribute("aria-current", "page");
+
+    await user.click(adminUsersLink);
+
+    expect(
+      await screen.findByRole("heading", { name: "User accounts" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByText("User accounts"),
+    ).toBeInTheDocument();
+    expect(adminUsersLink).toHaveAttribute("aria-current", "page");
+    expect(adminLink).not.toHaveAttribute("aria-current", "page");
+
+    renderRouter("/admin/users", {
+      status: "authenticated",
+      accessToken: "staff-jwt",
+      user: {
+        id: "u-staff",
+        email: "staff@booking.local",
+        fullName: "Booking Staff",
+        role: "STAFF",
+        permissions: [...ROLE_PERMISSIONS.STAFF],
+      },
+    });
+    expect(
+      await screen.findByRole("heading", { name: "Access restricted" }),
+    ).toBeInTheDocument();
+  });
 });

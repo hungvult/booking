@@ -9,7 +9,8 @@ export interface WorkspaceNavItem {
     | "staff-schedules"
     | "staff-bookings"
     | "staff-reports"
-    | "admin";
+    | "admin"
+    | "admin-users";
   section: string;
   label: string;
   to:
@@ -20,7 +21,8 @@ export interface WorkspaceNavItem {
     | "/staff/schedules"
     | "/staff/bookings"
     | "/staff/reports"
-    | "/admin";
+    | "/admin"
+    | "/admin/users";
   end?: boolean;
   requiredPermissions?: readonly Permission[];
   requiredAnyPermissions?: readonly Permission[];
@@ -83,6 +85,14 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
     section: "Governance",
     label: "Admin governance",
     to: "/admin",
+    end: true,
+    requiredPermissions: ["user:manage"],
+  },
+  {
+    id: "admin-users",
+    section: "Governance",
+    label: "User accounts",
+    to: "/admin/users",
     requiredPermissions: ["user:manage"],
   },
 ];

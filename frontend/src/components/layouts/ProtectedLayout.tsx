@@ -8,6 +8,7 @@ import {
   Layers,
   LogOut,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../../app/hooks";
@@ -54,7 +55,10 @@ function renderNavIcon(itemId: WorkspaceNavItem["id"]) {
   if (itemId === "staff-reports") {
     return <BarChart3 size={16} strokeWidth={1.75} aria-hidden="true" />;
   }
-  return <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
+  if (itemId === "admin") {
+    return <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  return <Users size={16} strokeWidth={1.75} aria-hidden="true" />;
 }
 
 /** Authenticated workspace shell delegating drawer, topbar, and sidebar chrome to `WorkspaceShell`. */
