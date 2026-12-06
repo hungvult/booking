@@ -3,15 +3,11 @@ import {
   ValidationArguments,
   ValidationOptions,
 } from "class-validator";
+export { trimString } from "../../../common/utils/dto.util";
 
 /** Normalizes string email values by trimming whitespace and lowercasing without mutating non-strings. */
 export function normalizeEmail({ value }: { value: unknown }): unknown {
   return typeof value === "string" ? value.trim().toLowerCase() : value;
-}
-
-/** Trims string values while passing non-strings through to class-validator checks cleanly. */
-export function trimString({ value }: { value: unknown }): unknown {
-  return typeof value === "string" ? value.trim() : value;
 }
 
 /** Validates that a string fits within the given UTF-8 byte length ceiling (for example, bcrypt's 72-byte limit). */
