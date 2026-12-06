@@ -1,6 +1,11 @@
 import { jest } from "@jest/globals";
-import { BadRequestException, NotFoundException } from "@nestjs/common";
-import { BookingMode, Prisma } from "@prisma/client";
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  NotFoundException,
+} from "@nestjs/common";
+import { BookingMode, BookingStatus, Prisma } from "@prisma/client";
 import type { PrismaService } from "../../common/prisma/prisma.service";
 import { SchedulesService } from "./schedules.service";
 
@@ -15,6 +20,9 @@ interface MockSchedulesPrisma {
     findUnique: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
     create: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
     update: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
+  };
+  booking: {
+    findFirst: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
   };
   $queryRaw: jest.Mock<(...args: unknown[]) => Promise<Array<{ id: string }>>>;
   $transaction: jest.Mock<
@@ -65,6 +73,9 @@ function createMockPrisma(): MockSchedulesPrisma {
       findUnique: jest.fn(async () => null),
       create: jest.fn(async () => null),
       update: jest.fn(async () => null),
+    },
+    booking: {
+      findFirst: jest.fn(async () => null),
     },
     $queryRaw: jest.fn(async () => [{ id: SCHEDULE_ID }]),
     $transaction: jest.fn(async (fn) => fn(mock)),
@@ -268,5 +279,139 @@ describe("SchedulesService", () => {
     await expect(
       service.updateStatus(SCHEDULE_ID, { isActive: true }),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it("blocks changing schedule time window with 409 SCHEDULE_HAS_BOOKINGS when any booking exists", async () => {
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      startTime: new Date("2027-01-10T09:00:00.000Z"),
+      endTime: new Date("2027-01-10T10:00:00.000Z"),
+      capacity: 10,
+      bookedCount: 0,
+    });
+    mockPrisma.booking.findFirst.mockResolvedValueOnce({ id: "booking-1" });
+
+    let caught: unknown;
+    try {
+      await service.update(SCHEDULE_ID, {
+        startTime: "2027-01-10T09:30:00.000Z",
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ConflictException);
+    expect((caught as HttpException).getResponse()).toMatchObject({
+      code: "SCHEDULE_HAS_BOOKINGS",
+    });
+    expect(mockPrisma.booking.findFirst).toHaveBeenCalledWith({
+      where: { scheduleId: SCHEDULE_ID },
+      select: { id: true },
+    });
+    expect(mockPrisma.schedule.update).not.toHaveBeenCalled();
+
+    // Changing endTime is also blocked when any booking exists
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      startTime: new Date("2027-01-10T09:00:00.000Z"),
+      endTime: new Date("2027-01-10T10:00:00.000Z"),
+      capacity: 10,
+      bookedCount: 0,
+    });
+    mockPrisma.booking.findFirst.mockResolvedValueOnce({ id: "booking-1" });
+
+    await expect(
+      service.update(SCHEDULE_ID, { endTime: "2027-01-10T11:00:00.000Z" }),
+    ).rejects.toThrow(ConflictException);
+    expect(mockPrisma.schedule.update).not.toHaveBeenCalled();
+  });
+
+  it("checks EXCLUSIVE_BOOKING_EXISTS (409) before CAPACITY_BELOW_BOOKED (400) when capacity changes", async () => {
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      startTime: new Date("2027-01-10T09:00:00.000Z"),
+      endTime: new Date("2027-01-10T10:00:00.000Z"),
+      capacity: 10,
+      bookedCount: 10,
+    });
+    mockPrisma.booking.findFirst.mockResolvedValueOnce({ id: "booking-excl" });
+
+    let caught: unknown;
+    try {
+      await service.update(SCHEDULE_ID, { capacity: 5 });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ConflictException);
+    expect((caught as HttpException).getResponse()).toMatchObject({
+      code: "EXCLUSIVE_BOOKING_EXISTS",
+    });
+    expect(mockPrisma.booking.findFirst).toHaveBeenCalledWith({
+      where: {
+        scheduleId: SCHEDULE_ID,
+        isExclusive: true,
+        status: {
+          in: [
+            BookingStatus.PENDING,
+            BookingStatus.CONFIRMED,
+            BookingStatus.COMPLETED,
+          ],
+        },
+      },
+      select: { id: true },
+    });
+    expect(mockPrisma.schedule.update).not.toHaveBeenCalled();
+  });
+
+  it("allows no-op unchanged timestamp/capacity resends and allows capacity edits when no active exclusive booking matches", async () => {
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      startTime: new Date("2027-01-10T09:00:00.000Z"),
+      endTime: new Date("2027-01-10T10:00:00.000Z"),
+      capacity: 10,
+      bookedCount: 10,
+    });
+    mockPrisma.schedule.update.mockResolvedValueOnce(
+      makeScheduleRow({ capacity: 10, bookedCount: 10 }),
+    );
+
+    const noopResult = await service.update(SCHEDULE_ID, {
+      startTime: "2027-01-10T16:00:00+07:00",
+      endTime: "2027-01-10T10:00:00.000Z",
+      capacity: 10,
+    });
+    expect(noopResult.capacity).toBe(10);
+    expect(mockPrisma.booking.findFirst).not.toHaveBeenCalled();
+
+    // When only CANCELLED/REJECTED exclusive bookings exist, booking.findFirst with active status filter returns null
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      startTime: new Date("2027-01-10T09:00:00.000Z"),
+      endTime: new Date("2027-01-10T10:00:00.000Z"),
+      capacity: 10,
+      bookedCount: 0,
+    });
+    mockPrisma.booking.findFirst.mockResolvedValueOnce(null);
+    mockPrisma.schedule.update.mockResolvedValueOnce(
+      makeScheduleRow({ capacity: 6, bookedCount: 0 }),
+    );
+
+    const updatedCap = await service.update(SCHEDULE_ID, { capacity: 6 });
+    expect(updatedCap.capacity).toBe(6);
+    expect(mockPrisma.booking.findFirst).toHaveBeenCalledWith({
+      where: {
+        scheduleId: SCHEDULE_ID,
+        isExclusive: true,
+        status: {
+          in: [
+            BookingStatus.PENDING,
+            BookingStatus.CONFIRMED,
+            BookingStatus.COMPLETED,
+          ],
+        },
+      },
+      select: { id: true },
+    });
   });
 });

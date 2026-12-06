@@ -58,6 +58,14 @@ describe("SchedulesController", () => {
         reflector.get<string[]>(PERMISSIONS_KEY, getHandler(method)),
       ).toEqual(["schedule:manage"]);
     }
+
+    const updateResponses = Reflect.getMetadata(
+      "swagger/apiResponse",
+      getHandler("update"),
+    ) as Record<string, unknown> | undefined;
+    expect(Object.keys(updateResponses ?? {})).toEqual(
+      expect.arrayContaining(["200", "400", "401", "403", "404", "409"]),
+    );
   });
 
   it("delegates controller calls to SchedulesService", async () => {
