@@ -1,3 +1,20 @@
+import { applyDecorators } from "@nestjs/common";
+import { IsISO8601, Matches } from "class-validator";
+
+const ISO_TIMESTAMP_WITH_TIMEZONE_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+/** Enforces strict ISO-8601 date-time with `T` separator and explicit `Z` or `±HH:MM` offset. */
+export function IsExplicitTimezoneIso8601(): PropertyDecorator {
+  return applyDecorators(
+    IsISO8601({ strict: true, strictSeparator: true }),
+    Matches(ISO_TIMESTAMP_WITH_TIMEZONE_REGEX, {
+      message:
+        "$property must be an ISO-8601 timestamp with explicit UTC Z or offset (e.g. YYYY-MM-DDTHH:mm:ss.sssZ)",
+    }),
+  );
+}
+
 /** Trims string values while leaving non-strings intact for class-validator checks. */
 export function trimString({ value }: { value: unknown }): unknown {
   return typeof value === "string" ? value.trim() : value;
