@@ -1,9 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { BookingMode, Prisma } from "@prisma/client";
+import { BookingMode, BookingStatus, Prisma } from "@prisma/client";
 import {
   buildPaginationMeta,
   DEFAULT_LIMIT,
@@ -11,6 +12,10 @@ import {
 } from "../../common/dto/pagination.dto";
 import { UpdateCatalogStatusDto } from "../../common/dto/update-status.dto";
 import { PrismaService } from "../../common/prisma/prisma.service";
+import {
+  parseIsoTimestamp,
+  resolveUtcDateRange,
+} from "../../common/utils/date-range.util";
 import { isPrismaRecordNotFoundError } from "../../common/utils/prisma-error.util";
 import {
   computeRemainingSeats,
@@ -177,10 +182,10 @@ export class SchedulesService {
       });
     }
 
-    const startTime = this.parseIsoTimestamp(dto.startTime, "startTime");
+    const startTime = parseIsoTimestamp(dto.startTime, "startTime");
     const endTime =
       dto.endTime !== undefined
-        ? this.parseIsoTimestamp(dto.endTime, "endTime")
+        ? parseIsoTimestamp(dto.endTime, "endTime")
         : new Date(startTime.getTime() + service.durationMinutes * 60_000);
 
     this.assertEndAfterStart(startTime, endTime);
@@ -229,14 +234,55 @@ export class SchedulesService {
 
       const nextStartTime =
         dto.startTime !== undefined
-          ? this.parseIsoTimestamp(dto.startTime, "startTime")
+          ? parseIsoTimestamp(dto.startTime, "startTime")
           : existing.startTime;
       const nextEndTime =
         dto.endTime !== undefined
-          ? this.parseIsoTimestamp(dto.endTime, "endTime")
+          ? parseIsoTimestamp(dto.endTime, "endTime")
           : existing.endTime;
 
       this.assertEndAfterStart(nextStartTime, nextEndTime);
+
+      const isTimeChanged =
+        nextStartTime.getTime() !== existing.startTime.getTime() ||
+        nextEndTime.getTime() !== existing.endTime.getTime();
+      if (isTimeChanged) {
+        const anyBooking = await tx.booking.findFirst({
+          where: { scheduleId: targetId },
+          select: { id: true },
+        });
+        if (anyBooking) {
+          throw new ConflictException({
+            code: "SCHEDULE_HAS_BOOKINGS",
+            message: "Cannot modify schedule time window when bookings exist",
+          });
+        }
+      }
+
+      const isCapacityChanged =
+        dto.capacity !== undefined && dto.capacity !== existing.capacity;
+      if (isCapacityChanged) {
+        const exclusiveBooking = await tx.booking.findFirst({
+          where: {
+            scheduleId: targetId,
+            isExclusive: true,
+            status: {
+              in: [
+                BookingStatus.PENDING,
+                BookingStatus.CONFIRMED,
+                BookingStatus.COMPLETED,
+              ],
+            },
+          },
+          select: { id: true },
+        });
+        if (exclusiveBooking) {
+          throw new ConflictException({
+            code: "EXCLUSIVE_BOOKING_EXISTS",
+            message: "Cannot modify capacity when an exclusive booking exists",
+          });
+        }
+      }
 
       if (dto.capacity !== undefined && dto.capacity < existing.bookedCount) {
         throw new BadRequestException({
@@ -285,19 +331,7 @@ export class SchedulesService {
     query: PublicListSchedulesQueryDto & { isActive?: boolean },
     publicOnly: boolean,
   ): Promise<PaginatedSchedulesResponseDto> {
-    const fromDate = query.from
-      ? this.parseIsoTimestamp(query.from, "from")
-      : undefined;
-    const toDate = query.to
-      ? this.parseIsoTimestamp(query.to, "to")
-      : undefined;
-
-    if (fromDate && toDate && fromDate > toDate) {
-      throw new BadRequestException({
-        code: "INVALID_TIME_RANGE",
-        message: "from timestamp must be before or equal to to timestamp",
-      });
-    }
+    const { fromDate, toDate } = resolveUtcDateRange(query.from, query.to);
 
     const now = new Date();
     const startTimeFilter: Prisma.DateTimeFilter | undefined = publicOnly
@@ -379,17 +413,6 @@ export class SchedulesService {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
-  }
-
-  private parseIsoTimestamp(raw: string, fieldName: string): Date {
-    const parsed = new Date(raw);
-    if (Number.isNaN(parsed.getTime())) {
-      throw new BadRequestException({
-        code: "INVALID_TIMESTAMP",
-        message: `${fieldName} must be a valid ISO-8601 timestamp`,
-      });
-    }
-    return parsed;
   }
 
   private assertEndAfterStart(startTime: Date, endTime: Date): void {

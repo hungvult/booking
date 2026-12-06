@@ -11,6 +11,7 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -116,6 +117,10 @@ export class SchedulesController {
   @ApiUnauthorizedResponse({ description: "Missing or invalid access token" })
   @ApiForbiddenResponse({ description: "Missing schedule:manage permission" })
   @ApiNotFoundResponse({ description: "Schedule not found" })
+  @ApiConflictResponse({
+    description:
+      "Cannot modify time window when bookings exist or capacity when a seat-holding exclusive booking exists",
+  })
   update(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: UpdateScheduleDto,

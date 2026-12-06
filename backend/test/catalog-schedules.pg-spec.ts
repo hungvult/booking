@@ -207,6 +207,7 @@ function moduleFixtureInit(moduleRef: TestingModule): INestApplication<App> {
 }
 
 async function cleanCatalogOnly(prisma: PrismaService): Promise<void> {
+  await prisma.booking.deleteMany();
   await prisma.schedule.deleteMany();
   await prisma.service.deleteMany();
   await prisma.provider.deleteMany();

@@ -583,6 +583,9 @@ function createCatalogPrismaDouble() {
         },
       ),
     },
+    booking: {
+      findFirst: jest.fn(async () => null),
+    },
   };
 
   return api;

@@ -19,16 +19,27 @@ enum BookingMode {
   BOTH
 }
 
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  CANCELLED
+  COMPLETED
+}
+
 model User {
-  id            String         @id @default(uuid()) @db.Uuid
-  email         String         @unique @db.VarChar(255)
-  passwordHash  String         @map("password_hash") @db.VarChar(255)
-  fullName      String         @map("full_name") @db.VarChar(120)
-  role          Role           @default(CUSTOMER)
-  isActive      Boolean        @default(true) @map("is_active")
-  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
-  refreshTokens RefreshToken[]
+  id                String         @id @default(uuid()) @db.Uuid
+  email             String         @unique @db.VarChar(255)
+  passwordHash      String         @map("password_hash") @db.VarChar(255)
+  fullName          String         @map("full_name") @db.VarChar(120)
+  role              Role           @default(CUSTOMER)
+  isActive          Boolean        @default(true) @map("is_active")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  refreshTokens     RefreshToken[]
+  bookings          Booking[]      @relation("CustomerBookings")
+  processedBookings Booking[]      @relation("ProcessedBookings")
+  cancelledBookings Booking[]      @relation("CancelledBookings")
 
   @@map("users")
 }
@@ -96,18 +107,48 @@ model Service {
 }
 
 model Schedule {
-  id          String   @id @default(uuid()) @db.Uuid
-  serviceId   String   @map("service_id") @db.Uuid
-  startTime   DateTime @map("start_time") @db.Timestamptz(3)
-  endTime     DateTime @map("end_time") @db.Timestamptz(3)
+  id          String    @id @default(uuid()) @db.Uuid
+  serviceId   String    @map("service_id") @db.Uuid
+  startTime   DateTime  @map("start_time") @db.Timestamptz(3)
+  endTime     DateTime  @map("end_time") @db.Timestamptz(3)
   capacity    Int
-  bookedCount Int      @default(0) @map("booked_count")
-  isActive    Boolean  @default(true) @map("is_active")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
-  service     Service  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  bookedCount Int       @default(0) @map("booked_count")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  service     Service   @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  bookings    Booking[]
 
   @@index([serviceId, startTime, isActive])
   @@index([startTime, isActive])
   @@map("schedules")
+}
+
+model Booking {
+  id              String        @id @default(uuid()) @db.Uuid
+  customerId      String        @map("customer_id") @db.Uuid
+  scheduleId      String        @map("schedule_id") @db.Uuid
+  processedById   String?       @map("processed_by_id") @db.Uuid
+  cancelledById   String?       @map("cancelled_by_id") @db.Uuid
+  quantity        Int
+  isExclusive     Boolean       @map("is_exclusive")
+  reservedSeats   Int           @map("reserved_seats")
+  status          BookingStatus @default(PENDING)
+  unitPrice       Int           @map("unit_price")
+  totalPrice      BigInt        @map("total_price") @db.BigInt
+  cancellationFee BigInt        @default(0) @map("cancellation_fee") @db.BigInt
+  bookedAt        DateTime      @default(now()) @map("booked_at") @db.Timestamptz(3)
+  cancelledAt     DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  customer        User          @relation("CustomerBookings", fields: [customerId], references: [id], onDelete: Restrict)
+  schedule        Schedule      @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  processedBy     User?         @relation("ProcessedBookings", fields: [processedById], references: [id], onDelete: Restrict)
+  cancelledBy     User?         @relation("CancelledBookings", fields: [cancelledById], references: [id], onDelete: Restrict)
+
+  @@index([customerId, bookedAt])
+  @@index([scheduleId, status])
+  @@index([status, bookedAt])
+  @@index([bookedAt])
+  @@map("bookings")
 }
