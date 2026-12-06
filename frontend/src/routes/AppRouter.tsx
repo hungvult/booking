@@ -4,6 +4,7 @@ import { ProtectedLayout } from "../components/layouts/ProtectedLayout";
 import { PublicLayout } from "../components/layouts/PublicLayout";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
+import { ServiceDetailPage } from "../features/catalog/ServiceDetailPage";
 import { AdminDashboardPage } from "../features/dashboards/AdminDashboardPage";
 import { CustomerDashboardPage } from "../features/dashboards/CustomerDashboardPage";
 import { DashboardRedirect } from "../features/dashboards/DashboardRedirect";
@@ -15,6 +16,7 @@ export function AppRouter() {
     <Routes>
       <Route element={<PublicLayout />}>
         <Route path="/" element={<HomePage />} />
+        <Route path="/services/:id" element={<ServiceDetailPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
       </Route>

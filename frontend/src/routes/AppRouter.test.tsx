@@ -235,4 +235,51 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
       await screen.findByRole("heading", { name: "Sign in" }),
     ).toBeInTheDocument();
   });
+
+  it("routes /services/:id under PublicLayout to ServiceDetailPage", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/services/svc-route-1") {
+        return makeResponse(config, 200, {
+          id: "svc-route-1",
+          providerId: "prov-1",
+          categoryId: "cat-1",
+          name: "Evening Pilates",
+          description: null,
+          durationMinutes: 50,
+          price: 200000,
+          capacity: 8,
+          bookingMode: "SHARED_ONLY",
+          isActive: true,
+          provider: {
+            id: "prov-1",
+            name: "Studio One",
+            address: null,
+            phone: null,
+            isActive: true,
+          },
+          category: {
+            id: "cat-1",
+            name: "Pilates",
+            slug: "pilates",
+            isActive: true,
+          },
+          upcomingSchedules: [],
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    renderRouter("/services/svc-route-1", {
+      status: "unauthenticated",
+      user: null,
+      accessToken: null,
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Evening Pilates" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+  });
 });
