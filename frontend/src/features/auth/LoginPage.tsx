@@ -61,8 +61,8 @@ export function LoginPage() {
 
   return (
     <AuthFormShell
-      title="Sign in to Booking"
-      subtitle="Enter your account credentials to open your workspace."
+      title="Sign in"
+      subtitle="Welcome back."
       error={apiError}
       submitLabel="Sign in"
       submittingLabel="Signing in..."
@@ -71,13 +71,13 @@ export function LoginPage() {
       onSubmit={handleSubmit}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>New to Booking?</span>
+          <span>New here?</span>
           <Link
             to="/register"
             state={location.state}
             className="font-medium text-[var(--accent)] hover:text-[var(--accent-hover)] hover:underline"
           >
-            Create customer account
+            Create account
           </Link>
         </div>
       }
@@ -88,7 +88,7 @@ export function LoginPage() {
         type="email"
         value={email}
         autoComplete="email"
-        placeholder="name@booking.local"
+        placeholder="name@example.com"
         error={fieldErrors.email}
         onChange={(value) => {
           setEmail(value);

@@ -134,12 +134,42 @@ export function sanitizeRedirectTarget(target: unknown): string | null {
   return normalized;
 }
 
-/** Reads and sanitizes React Router `location.state.from` targets safely. */
+/** Reads and sanitizes React Router `location.state.from` strings or Location objects safely. */
 export function readSafeRedirectFromState(state: unknown): string | null {
   if (typeof state !== "object" || state === null || !("from" in state)) {
     return null;
   }
-  return sanitizeRedirectTarget((state as { from?: unknown }).from);
+  const rawFrom = (state as { from?: unknown }).from;
+  if (typeof rawFrom === "string") {
+    return sanitizeRedirectTarget(rawFrom);
+  }
+  if (
+    typeof rawFrom === "object" &&
+    rawFrom !== null &&
+    "pathname" in rawFrom &&
+    typeof (rawFrom as { pathname?: unknown }).pathname === "string"
+  ) {
+    const loc = rawFrom as {
+      pathname: string;
+      search?: unknown;
+      hash?: unknown;
+    };
+    const search = typeof loc.search === "string" ? loc.search : "";
+    const hash = typeof loc.hash === "string" ? loc.hash : "";
+    return sanitizeRedirectTarget(`${loc.pathname}${search}${hash}`);
+  }
+  return null;
+}
+
+/** Evaluates whether the granted permissions include a single required permission. */
+export function hasPermission(
+  granted: readonly Permission[] | undefined,
+  required: Permission,
+): boolean {
+  if (!granted) {
+    return false;
+  }
+  return granted.includes(required);
 }
 
 /** Evaluates whether the granted permissions satisfy every required permission cleanly. */
@@ -156,6 +186,22 @@ export function hasAllPermissions(
 
   const grantedSet = new Set(granted);
   return required.every((permission) => grantedSet.has(permission));
+}
+
+/** Evaluates whether the granted permissions satisfy at least one optional permission. */
+export function hasAnyPermission(
+  granted: readonly Permission[] | undefined,
+  anyPermissions?: readonly Permission[],
+): boolean {
+  if (!granted) {
+    return false;
+  }
+  if (!anyPermissions || anyPermissions.length === 0) {
+    return true;
+  }
+
+  const grantedSet = new Set(granted);
+  return anyPermissions.some((permission) => grantedSet.has(permission));
 }
 
 /** Resolves default landing route for an authenticated user by permissions then role. */

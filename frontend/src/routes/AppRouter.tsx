@@ -4,17 +4,21 @@ import { ProtectedLayout } from "../components/layouts/ProtectedLayout";
 import { PublicLayout } from "../components/layouts/PublicLayout";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
+import { ServiceDetailPage } from "../features/catalog/ServiceDetailPage";
 import { AdminDashboardPage } from "../features/dashboards/AdminDashboardPage";
 import { CustomerDashboardPage } from "../features/dashboards/CustomerDashboardPage";
 import { DashboardRedirect } from "../features/dashboards/DashboardRedirect";
 import { StaffDashboardPage } from "../features/dashboards/StaffDashboardPage";
 import { HomePage } from "../features/home/HomePage";
+import { StaffCatalogPage } from "../features/staff/StaffCatalogPage";
+import { StaffSchedulesPage } from "../features/staff/StaffSchedulesPage";
 
 export function AppRouter() {
   return (
     <Routes>
       <Route element={<PublicLayout />}>
         <Route path="/" element={<HomePage />} />
+        <Route path="/services/:id" element={<ServiceDetailPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
       </Route>
@@ -37,6 +41,24 @@ export function AppRouter() {
             }
           >
             <Route path="/staff" element={<StaffDashboardPage />} />
+          </Route>
+
+          <Route
+            element={
+              <PermissionGuard
+                requiredAnyPermissions={["service:manage", "provider:manage"]}
+              />
+            }
+          >
+            <Route path="/staff/catalog" element={<StaffCatalogPage />} />
+          </Route>
+
+          <Route
+            element={
+              <PermissionGuard requiredPermissions={["schedule:manage"]} />
+            }
+          >
+            <Route path="/staff/schedules" element={<StaffSchedulesPage />} />
           </Route>
 
           <Route

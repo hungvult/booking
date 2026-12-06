@@ -3,6 +3,9 @@ import { ROLE_PERMISSIONS } from "./authTypes";
 import {
   getUtf8ByteLength,
   hasAllPermissions,
+  hasAnyPermission,
+  hasPermission,
+  readSafeRedirectFromState,
   resolveRoleHomePath,
   sanitizeRedirectTarget,
   validateLoginInput,
@@ -78,6 +81,19 @@ describe("authUtils", () => {
     expect(sanitizeRedirectTarget("/register?next=/admin")).toBeNull();
     expect(sanitizeRedirectTarget("/admin\r\n")).toBeNull();
     expect(sanitizeRedirectTarget("/admin\r\nevil")).toBeNull();
+
+    expect(
+      readSafeRedirectFromState({
+        from: {
+          pathname: "/services/svc-1",
+          search: "?slot=2",
+          hash: "#times",
+        },
+      }),
+    ).toBe("/services/svc-1?slot=2#times");
+    expect(
+      readSafeRedirectFromState({ from: { pathname: "//evil.example.com" } }),
+    ).toBeNull();
   });
 
   it("checks permissions fail-closed and resolves home routes by permissions/role", () => {
@@ -91,6 +107,22 @@ describe("authUtils", () => {
       ]),
     ).toBe(false);
     expect(hasAllPermissions(undefined, ["service:read"])).toBe(false);
+
+    expect(hasPermission(ROLE_PERMISSIONS.STAFF, "service:manage")).toBe(true);
+    expect(hasPermission(ROLE_PERMISSIONS.STAFF, "user:manage")).toBe(false);
+    expect(hasPermission(undefined, "service:read")).toBe(false);
+
+    expect(
+      hasAnyPermission(
+        ["provider:manage"],
+        ["service:manage", "provider:manage"],
+      ),
+    ).toBe(true);
+    expect(
+      hasAnyPermission(["service:read"], ["service:manage", "provider:manage"]),
+    ).toBe(false);
+    expect(hasAnyPermission(["service:read"], [])).toBe(true);
+    expect(hasAnyPermission(undefined, ["service:manage"])).toBe(false);
 
     expect(resolveRoleHomePath("ADMIN", ROLE_PERMISSIONS.ADMIN)).toBe("/admin");
     expect(resolveRoleHomePath("STAFF", ROLE_PERMISSIONS.STAFF)).toBe("/staff");

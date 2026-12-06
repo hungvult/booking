@@ -70,8 +70,8 @@ export function RegisterPage() {
 
   return (
     <AuthFormShell
-      title="Create a customer account"
-      subtitle="Self-registration provisions standard Customer booking access."
+      title="Create account"
+      subtitle="Book services and check upcoming times."
       error={apiError}
       submitLabel="Create account"
       submittingLabel="Creating account..."
@@ -113,7 +113,7 @@ export function RegisterPage() {
         type="email"
         value={email}
         autoComplete="email"
-        placeholder="alex@booking.local"
+        placeholder="alex@example.com"
         error={fieldErrors.email}
         onChange={(value) => {
           setEmail(value);
@@ -128,7 +128,7 @@ export function RegisterPage() {
         label="Password"
         value={password}
         autoComplete="new-password"
-        helperText="Minimum 8 characters, maximum 72 UTF-8 bytes."
+        helperText="At least 8 characters."
         error={fieldErrors.password}
         onChange={(value) => {
           setPassword(value);

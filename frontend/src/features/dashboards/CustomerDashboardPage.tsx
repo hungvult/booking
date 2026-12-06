@@ -1,48 +1,44 @@
 import { formatVnd } from "../../utils/formatters";
 import { RoleDashboardShell } from "./RoleDashboardShell";
-import type { DashboardModuleCard } from "./RoleDashboardShell";
+import type { DashboardActionCard } from "./RoleDashboardShell";
 
-const CUSTOMER_MODULES: readonly DashboardModuleCard[] = [
+const CUSTOMER_CARDS: readonly DashboardActionCard[] = [
   {
-    title: "Session and token recovery",
-    statusLabel: "Live Wave 3",
+    title: "Browse services",
+    description: "Compare prices, durations, and available times.",
     tone: "live",
-    description:
-      "In-memory JWT access tokens refresh automatically using HTTP-only session cookies.",
-    endpointOrScope: "GET /api/v1/auth/me",
+    statusLabel: "Available",
+    to: "/",
+    actionLabel: "Browse services",
   },
   {
-    title: "Service catalog and availability",
-    statusLabel: "Pending Wave 4",
+    title: "Book a time slot",
+    description: "Reserve shared seats or a private session.",
     tone: "pending",
-    description:
-      "Search shared and exclusive services, inspect provider slots, and submit fixed reservations.",
-    endpointOrScope: "Scope: service:read, schedule:read, booking:create",
+    statusLabel: "Coming soon",
   },
   {
-    title: "Personal booking history",
-    statusLabel: "Pending Wave 5",
+    title: "My bookings",
+    description: "Review upcoming appointments or cancel before start time.",
     tone: "pending",
-    description:
-      "Review confirmation status and cancel upcoming bookings under VND fee policy.",
-    endpointOrScope: "Scope: booking:read_own, booking:cancel_own",
+    statusLabel: "Coming soon",
   },
 ];
 
-const CUSTOMER_POLICY_ITEMS = [
-  `Cancelling a PENDING booking carries a ${formatVnd(0)} fee (0%).`,
-  `Cancelling a CONFIRMED booking at least 24 hours before slot start carries a ${formatVnd(0)} fee (0%).`,
-  `Cancelling a CONFIRMED booking inside 24 hours incurs a 50% fee (${formatVnd(75000)} on a ${formatVnd(150000)} booking).`,
+const CUSTOMER_NOTES = [
+  `Pending bookings cancel free of charge (${formatVnd(0)}).`,
+  `Confirmed bookings cancel free at least 24 hours ahead (${formatVnd(0)}).`,
+  `Cancelling within 24 hours of start time charges a 50% fee (${formatVnd(75000)} on ${formatVnd(150000)}).`,
 ];
 
 export function CustomerDashboardPage() {
   return (
     <RoleDashboardShell
       title="Customer workspace"
-      subtitle="Authenticated self-service overview showing active customer permissions and forthcoming reservation modules."
-      moduleCards={CUSTOMER_MODULES}
-      policySummaryTitle="VND reservation and cancellation rules"
-      policySummaryItems={CUSTOMER_POLICY_ITEMS}
+      subtitle="Browse services and manage your upcoming reservations."
+      actionCards={CUSTOMER_CARDS}
+      notesTitle="Cancellation rules"
+      notesItems={CUSTOMER_NOTES}
     />
   );
 }

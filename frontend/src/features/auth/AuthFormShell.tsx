@@ -2,7 +2,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { ApiErrorInfo } from "../../api/errors";
-import { AuthErrorBanner } from "./AuthErrorBanner";
+import { ApiErrorBanner } from "../../components/ApiErrorBanner";
 
 interface AuthFormShellProps {
   title: string;
@@ -48,7 +48,7 @@ export function AuthFormShell({
 
         {error && (
           <div className="mb-5">
-            <AuthErrorBanner error={error} />
+            <ApiErrorBanner error={error} />
           </div>
         )}
 

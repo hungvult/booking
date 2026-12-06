@@ -9,6 +9,7 @@ import {
 import type { Permission } from "../../features/auth/authTypes";
 import {
   hasAllPermissions,
+  hasAnyPermission,
   resolveRoleHomePath,
   sanitizeRedirectTarget,
 } from "../../features/auth/authUtils";
@@ -16,12 +17,14 @@ import { formatPermissionLabel, formatRoleLabel } from "../../utils/formatters";
 
 interface PermissionGuardProps {
   requiredPermissions?: readonly Permission[];
+  requiredAnyPermissions?: readonly Permission[];
   children?: ReactNode;
 }
 
 /** Enforces authenticated session hydration and fine-grained RBAC permissions fail-closed. */
 export function PermissionGuard({
   requiredPermissions,
+  requiredAnyPermissions,
   children,
 }: PermissionGuardProps) {
   const location = useLocation();
@@ -71,11 +74,14 @@ export function PermissionGuard({
     );
   }
 
-  if (
-    requiredPermissions &&
-    requiredPermissions.length > 0 &&
-    !hasAllPermissions(currentUser.permissions, requiredPermissions)
-  ) {
+  const missingAll =
+    Boolean(requiredPermissions && requiredPermissions.length > 0) &&
+    !hasAllPermissions(currentUser.permissions, requiredPermissions);
+  const missingAny =
+    Boolean(requiredAnyPermissions && requiredAnyPermissions.length > 0) &&
+    !hasAnyPermission(currentUser.permissions, requiredAnyPermissions);
+
+  if (missingAll || missingAny) {
     const homePath = resolveRoleHomePath(
       currentUser.role,
       currentUser.permissions,
@@ -108,28 +114,48 @@ export function PermissionGuard({
         <div className="mt-4 space-y-4 text-[14px]">
           <p className="max-w-[60ch] text-[var(--ink-muted)]">
             Signed in as {currentUser.fullName} ({homeLabel}). Your current role
-            does not include every permission required to open{" "}
+            does not include the permissions required to open{" "}
             <span className="tabular-nums font-medium text-[var(--ink-primary)]">
               {location.pathname}
             </span>
             .
           </p>
 
-          <div className="space-y-1.5">
-            <p className="text-[13px] font-medium text-[var(--ink-primary)]">
-              Required permissions
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {requiredPermissions.map((permission) => (
-                <span
-                  key={permission}
-                  className="rounded-[4px] border border-[var(--brick-border)] bg-[var(--brick-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--brick)]"
-                >
-                  {formatPermissionLabel(permission)}
-                </span>
-              ))}
+          {requiredPermissions && requiredPermissions.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[13px] font-medium text-[var(--ink-primary)]">
+                Required permissions
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {requiredPermissions.map((permission) => (
+                  <span
+                    key={permission}
+                    className="rounded-[4px] border border-[var(--brick-border)] bg-[var(--brick-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--brick)]"
+                  >
+                    {formatPermissionLabel(permission)}
+                  </span>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
+
+          {requiredAnyPermissions && requiredAnyPermissions.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[13px] font-medium text-[var(--ink-primary)]">
+                Any of these permissions
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {requiredAnyPermissions.map((permission) => (
+                  <span
+                    key={permission}
+                    className="rounded-[4px] border border-[var(--brick-border)] bg-[var(--brick-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--brick)]"
+                  >
+                    {formatPermissionLabel(permission)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <Link

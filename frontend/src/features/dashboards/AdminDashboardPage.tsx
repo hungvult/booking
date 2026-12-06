@@ -1,48 +1,61 @@
 import { RoleDashboardShell } from "./RoleDashboardShell";
-import type { DashboardModuleCard } from "./RoleDashboardShell";
+import type { DashboardActionCard } from "./RoleDashboardShell";
 
-const ADMIN_MODULES: readonly DashboardModuleCard[] = [
+const ADMIN_CARDS: readonly DashboardActionCard[] = [
   {
-    title: "User governance API",
-    statusLabel: "Live Wave 3 API",
+    title: "Operations workspace",
+    description: "Manage services, schedules, and customer bookings.",
     tone: "live",
-    description:
-      "Backend endpoints enforce last-admin protection, role assignment, and immediate refresh session revocation on deactivation.",
-    endpointOrScope:
-      "GET /api/v1/users, PATCH /users/:id/role, PATCH /users/:id/status",
+    statusLabel: "Available",
+    to: "/staff",
+    actionLabel: "Open operations",
   },
   {
-    title: "User management console table",
-    statusLabel: "Pending next UI slice",
+    title: "Catalog",
+    description: "Add or update categories, providers, and service listings.",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/catalog",
+    actionLabel: "Open catalog",
+  },
+  {
+    title: "Schedules",
+    description: "Open time windows and update seat capacity.",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/schedules",
+    actionLabel: "Open schedules",
+  },
+  {
+    title: "User accounts",
+    description: "Update team roles and deactivate accounts when needed.",
     tone: "pending",
-    description:
-      "Interactive role filters, pagination, and status controls bind to the live /api/v1/users endpoints.",
-    endpointOrScope: "Scope: user:manage",
+    statusLabel: "Coming soon",
   },
   {
-    title: "Operations desk inheritance",
-    statusLabel: "Accessible now",
+    title: "Storefront overview",
+    description: "View the public catalog page as visitors see it.",
     tone: "live",
-    description:
-      "Administrator accounts retain all 9 Staff permissions and can inspect /staff directly from the sidebar.",
-    endpointOrScope: "Route: /staff",
+    statusLabel: "Available",
+    to: "/",
+    actionLabel: "Open storefront",
   },
 ];
 
-const ADMIN_POLICY_ITEMS = [
-  "Self-deactivation is blocked on PATCH /api/v1/users/:id/status.",
-  "Demoting or deactivating the last active ADMIN account returns HTTP 409 conflict.",
-  "Deactivating an account revokes active refresh tokens and invalidates protected sessions.",
+const ADMIN_NOTES = [
+  "At least one active admin account is always kept.",
+  "Deactivated accounts lose access right away.",
+  "Admins have full access to operations tools.",
 ];
 
 export function AdminDashboardPage() {
   return (
     <RoleDashboardShell
       title="Admin governance"
-      subtitle="System governance console combining user administration permissions with full operational oversight."
-      moduleCards={ADMIN_MODULES}
-      policySummaryTitle="Governance and RBAC invariants"
-      policySummaryItems={ADMIN_POLICY_ITEMS}
+      subtitle="Manage team access and oversee daily operations."
+      actionCards={ADMIN_CARDS}
+      notesTitle="Account safeguards"
+      notesItems={ADMIN_NOTES}
     />
   );
 }

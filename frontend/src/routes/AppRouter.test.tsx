@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AxiosError, AxiosHeaders } from "axios";
 import type {
@@ -99,7 +99,13 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
     expect(
       await screen.findByRole("heading", { name: "Customer workspace" }),
     ).toBeInTheDocument();
+    const accountSummary = screen.getByText("Account details");
+    const accountDetails = accountSummary.closest("details");
+    expect(accountDetails).not.toBeNull();
+    expect(accountDetails).not.toHaveAttribute("open");
     expect(screen.getByText("Booking: Read own")).toBeInTheDocument();
+    expect(screen.queryByText(/Wave \d/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/api\/v1\//)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Admin governance" })).toBeNull();
     expect(
       screen.queryByRole("link", { name: "Operations workspace" }),
@@ -226,7 +232,213 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
       expect(store.getState().auth.status).toBe("unauthenticated"),
     );
     expect(
-      await screen.findByRole("heading", { name: "Sign in to Booking" }),
+      await screen.findByRole("heading", { name: "Sign in" }),
     ).toBeInTheDocument();
+  });
+
+  it("routes /services/:id under PublicLayout to ServiceDetailPage", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/services/svc-route-1") {
+        return makeResponse(config, 200, {
+          id: "svc-route-1",
+          providerId: "prov-1",
+          categoryId: "cat-1",
+          name: "Evening Pilates",
+          description: null,
+          durationMinutes: 50,
+          price: 200000,
+          capacity: 8,
+          bookingMode: "SHARED_ONLY",
+          isActive: true,
+          provider: {
+            id: "prov-1",
+            name: "Studio One",
+            address: null,
+            phone: null,
+            isActive: true,
+          },
+          category: {
+            id: "cat-1",
+            name: "Pilates",
+            slug: "pilates",
+            isActive: true,
+          },
+          upcomingSchedules: [],
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    renderRouter("/services/svc-route-1", {
+      status: "unauthenticated",
+      user: null,
+      accessToken: null,
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Evening Pilates" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+  });
+
+  it("mounts /staff/catalog and /staff/schedules under ProtectedLayout with grouped Operations nav and exact /staff matching", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (
+        config.url === "/categories/manage" ||
+        config.url === "/providers/manage" ||
+        config.url === "/services/manage" ||
+        config.url === "/schedules/manage"
+      ) {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    renderRouter("/staff/catalog", {
+      status: "authenticated",
+      accessToken: "staff-jwt",
+      user: {
+        id: "u-staff",
+        email: "staff@booking.local",
+        fullName: "Booking Staff",
+        role: "STAFF",
+        permissions: [...ROLE_PERMISSIONS.STAFF],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalog" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByText("Catalog"),
+    ).toBeInTheDocument();
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    expect(within(sidebar).getAllByText("Operations")).toHaveLength(1);
+    const catalogLink = within(sidebar).getByRole("link", { name: "Catalog" });
+    const schedulesLink = within(sidebar).getByRole("link", {
+      name: "Schedules",
+    });
+    const operationsLink = within(sidebar).getByRole("link", {
+      name: "Operations workspace",
+    });
+
+    expect(catalogLink).toHaveAttribute("aria-current", "page");
+    expect(operationsLink).not.toHaveAttribute("aria-current", "page");
+    expect(schedulesLink).toHaveAttribute("href", "/staff/schedules");
+
+    await userEvent.setup().click(schedulesLink);
+    expect(
+      await screen.findByRole("heading", { name: "Schedules" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByText("Schedules"),
+    ).toBeInTheDocument();
+    expect(schedulesLink).toHaveAttribute("aria-current", "page");
+    expect(operationsLink).not.toHaveAttribute("aria-current", "page");
+  });
+
+  it("allows partial provider:manage access to /staff/catalog and blocks missing schedule:manage on /staff/schedules", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/providers/manage") {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    renderRouter("/staff/catalog", {
+      status: "authenticated",
+      accessToken: "partial-jwt",
+      user: {
+        id: "u-partial",
+        email: "providers@booking.local",
+        fullName: "Provider Editor",
+        role: "STAFF",
+        permissions: ["provider:manage"],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalog" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Providers" })).toBeInTheDocument();
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    expect(
+      within(sidebar).queryByRole("link", { name: "Operations workspace" }),
+    ).toBeNull();
+    expect(
+      within(sidebar).queryByRole("link", { name: "Schedules" }),
+    ).toBeNull();
+
+    renderRouter("/staff/schedules", {
+      status: "authenticated",
+      accessToken: "partial-jwt",
+      user: {
+        id: "u-partial-2",
+        email: "services@booking.local",
+        fullName: "Service Editor",
+        role: "STAFF",
+        permissions: ["service:manage"],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Access restricted" }),
+    ).toBeInTheDocument();
+  });
+
+  it("links Staff and Admin dashboard cards directly to /staff/catalog and /staff/schedules", async () => {
+    renderRouter("/staff", {
+      status: "authenticated",
+      accessToken: "staff-jwt",
+      user: {
+        id: "u-staff",
+        email: "staff@booking.local",
+        fullName: "Booking Staff",
+        role: "STAFF",
+        permissions: [...ROLE_PERMISSIONS.STAFF],
+      },
+    });
+
+    expect(
+      await screen.findByRole("link", { name: "Open catalog" }),
+    ).toHaveAttribute("href", "/staff/catalog");
+    expect(
+      screen.getByRole("link", { name: "Open schedules" }),
+    ).toHaveAttribute("href", "/staff/schedules");
+
+    renderRouter("/admin", {
+      status: "authenticated",
+      accessToken: "admin-jwt",
+      user: {
+        id: "u-admin",
+        email: "admin@booking.local",
+        fullName: "System Admin",
+        role: "ADMIN",
+        permissions: [...ROLE_PERMISSIONS.ADMIN],
+      },
+    });
+
+    const catalogLinks = await screen.findAllByRole("link", {
+      name: "Open catalog",
+    });
+    expect(catalogLinks.at(-1)).toHaveAttribute("href", "/staff/catalog");
+    const scheduleLinks = screen.getAllByRole("link", {
+      name: "Open schedules",
+    });
+    expect(scheduleLinks.at(-1)).toHaveAttribute("href", "/staff/schedules");
   });
 });
