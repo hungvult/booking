@@ -2,6 +2,7 @@ import {
   Briefcase,
   CalendarCheck2,
   CalendarClock,
+  ClipboardList,
   Layers,
   LogOut,
   ShieldCheck,
@@ -32,6 +33,9 @@ import type {
 function renderNavIcon(itemId: WorkspaceNavItem["id"]) {
   if (itemId === "customer") {
     return <CalendarCheck2 size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (itemId === "customer-bookings") {
+    return <ClipboardList size={16} strokeWidth={1.75} aria-hidden="true" />;
   }
   if (itemId === "staff") {
     return <Briefcase size={16} strokeWidth={1.75} aria-hidden="true" />;

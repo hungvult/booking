@@ -4,6 +4,7 @@ import { ProtectedLayout } from "../components/layouts/ProtectedLayout";
 import { PublicLayout } from "../components/layouts/PublicLayout";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
+import { CustomerBookingsPage } from "../features/bookings/CustomerBookingsPage";
 import { ServiceDetailPage } from "../features/catalog/ServiceDetailPage";
 import { AdminDashboardPage } from "../features/dashboards/AdminDashboardPage";
 import { CustomerDashboardPage } from "../features/dashboards/CustomerDashboardPage";
@@ -33,6 +34,10 @@ export function AppRouter() {
             }
           >
             <Route path="/customer" element={<CustomerDashboardPage />} />
+            <Route
+              path="/customer/bookings"
+              element={<CustomerBookingsPage />}
+            />
           </Route>
 
           <Route

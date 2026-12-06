@@ -1,10 +1,22 @@
 import type { Permission } from "../features/auth/authTypes";
 
 export interface WorkspaceNavItem {
-  id: "customer" | "staff" | "staff-catalog" | "staff-schedules" | "admin";
+  id:
+    | "customer"
+    | "customer-bookings"
+    | "staff"
+    | "staff-catalog"
+    | "staff-schedules"
+    | "admin";
   section: string;
   label: string;
-  to: "/customer" | "/staff" | "/staff/catalog" | "/staff/schedules" | "/admin";
+  to:
+    | "/customer"
+    | "/customer/bookings"
+    | "/staff"
+    | "/staff/catalog"
+    | "/staff/schedules"
+    | "/admin";
   end?: boolean;
   requiredPermissions?: readonly Permission[];
   requiredAnyPermissions?: readonly Permission[];
@@ -16,6 +28,14 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
     section: "Self service",
     label: "Customer workspace",
     to: "/customer",
+    end: true,
+    requiredPermissions: ["booking:read_own"],
+  },
+  {
+    id: "customer-bookings",
+    section: "Self service",
+    label: "My bookings",
+    to: "/customer/bookings",
     requiredPermissions: ["booking:read_own"],
   },
   {

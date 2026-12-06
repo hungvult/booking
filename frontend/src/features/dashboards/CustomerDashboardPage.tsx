@@ -22,8 +22,10 @@ const CUSTOMER_CARDS: readonly DashboardActionCard[] = [
   {
     title: "My bookings",
     description: "Review upcoming appointments or cancel before start time.",
-    tone: "pending",
-    statusLabel: "Coming soon",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/customer/bookings",
+    actionLabel: "View bookings",
   },
 ];
 

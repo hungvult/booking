@@ -110,7 +110,11 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
     expect(
       screen.getByRole("heading", { name: "My bookings" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Coming soon")).toHaveLength(2);
+    expect(screen.queryByText("Coming soon")).toBeNull();
+    expect(screen.getByRole("link", { name: "View bookings" })).toHaveAttribute(
+      "href",
+      "/customer/bookings",
+    );
     const accountSummary = screen.getByText("Account details");
     const accountDetails = accountSummary.closest("details");
     expect(accountDetails).not.toBeNull();
@@ -452,5 +456,77 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
       name: "Open schedules",
     });
     expect(scheduleLinks.at(-1)).toHaveAttribute("href", "/staff/schedules");
+  });
+
+  it("mounts /customer/bookings under ProtectedLayout with exact /customer NavLink matching and blocks missing booking:read_own", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/bookings/me") {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    renderRouter("/customer/bookings", {
+      status: "authenticated",
+      accessToken: "cust-jwt",
+      user: {
+        id: "u-cust",
+        email: "customer@booking.local",
+        fullName: "Sample Customer",
+        role: "CUSTOMER",
+        permissions: [...ROLE_PERMISSIONS.CUSTOMER],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "My bookings" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByText("My bookings"),
+    ).toBeInTheDocument();
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    expect(within(sidebar).getAllByText("Self service")).toHaveLength(1);
+    const customerWorkspaceLink = within(sidebar).getByRole("link", {
+      name: "Customer workspace",
+    });
+    const myBookingsLink = within(sidebar).getByRole("link", {
+      name: "My bookings",
+    });
+
+    expect(myBookingsLink).toHaveAttribute("aria-current", "page");
+    expect(customerWorkspaceLink).not.toHaveAttribute("aria-current", "page");
+    expect(customerWorkspaceLink).toHaveAttribute("href", "/customer");
+
+    await userEvent.setup().click(customerWorkspaceLink);
+    expect(
+      await screen.findByRole("heading", { name: "Customer workspace" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getAllByRole("banner")[0]).getByText("Customer workspace"),
+    ).toBeInTheDocument();
+    expect(customerWorkspaceLink).toHaveAttribute("aria-current", "page");
+    expect(myBookingsLink).not.toHaveAttribute("aria-current", "page");
+
+    renderRouter("/customer/bookings", {
+      status: "authenticated",
+      accessToken: "staff-jwt",
+      user: {
+        id: "u-staff",
+        email: "staff@booking.local",
+        fullName: "Booking Staff",
+        role: "STAFF",
+        permissions: [...ROLE_PERMISSIONS.STAFF],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Access restricted" }),
+    ).toBeInTheDocument();
   });
 });
