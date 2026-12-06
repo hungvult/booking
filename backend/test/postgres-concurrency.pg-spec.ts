@@ -26,14 +26,12 @@ describe("PostgreSQL READ COMMITTED Concurrency & Lock Integration", () => {
   });
 
   beforeEach(async () => {
-    await prisma.refreshToken.deleteMany();
-    await prisma.user.deleteMany();
+    await cleanBookingsAndUsers(prisma);
   });
 
   afterAll(async () => {
     if (prisma) {
-      await prisma.refreshToken.deleteMany();
-      await prisma.user.deleteMany();
+      await cleanBookingsAndUsers(prisma);
     }
     await moduleRef?.close();
   });
@@ -213,3 +211,9 @@ describe("PostgreSQL READ COMMITTED Concurrency & Lock Integration", () => {
     }
   });
 });
+
+async function cleanBookingsAndUsers(prisma: PrismaService): Promise<void> {
+  await prisma.booking.deleteMany();
+  await prisma.refreshToken.deleteMany();
+  await prisma.user.deleteMany();
+}
