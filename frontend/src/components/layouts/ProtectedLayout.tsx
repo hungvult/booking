@@ -1,7 +1,9 @@
 import {
+  BarChart3,
   Briefcase,
   CalendarCheck2,
   CalendarClock,
+  ClipboardCheck,
   ClipboardList,
   Layers,
   LogOut,
@@ -45,6 +47,12 @@ function renderNavIcon(itemId: WorkspaceNavItem["id"]) {
   }
   if (itemId === "staff-schedules") {
     return <CalendarClock size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (itemId === "staff-bookings") {
+    return <ClipboardCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (itemId === "staff-reports") {
+    return <BarChart3 size={16} strokeWidth={1.75} aria-hidden="true" />;
   }
   return <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
 }

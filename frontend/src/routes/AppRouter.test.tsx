@@ -529,4 +529,209 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
       await screen.findByRole("heading", { name: "Access restricted" }),
     ).toBeInTheDocument();
   });
+
+  it("mounts /staff/bookings and /staff/reports under ProtectedLayout with Operations nav, topbar titles, and live Staff dashboard cards", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (
+        config.url === "/services/manage" ||
+        config.url === "/providers/manage"
+      ) {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 50, totalPages: 1 },
+        });
+      }
+      if (config.url === "/bookings") {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      if (config.url === "/reports/bookings") {
+        return makeResponse(config, 200, {
+          totalBookings: 0,
+          grossAmount: 0,
+          cancellationFees: 0,
+          realizedRevenue: 0,
+          byStatus: [],
+          byMonth: [],
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    const user = userEvent.setup();
+    renderRouter("/staff", {
+      status: "authenticated",
+      accessToken: "staff-jwt",
+      user: {
+        id: "u-staff",
+        email: "staff@booking.local",
+        fullName: "Booking Staff",
+        role: "STAFF",
+        permissions: [...ROLE_PERMISSIONS.STAFF],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Operations workspace" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Coming soon")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open bookings" })).toHaveAttribute(
+      "href",
+      "/staff/bookings",
+    );
+    expect(screen.getByRole("link", { name: "Open reports" })).toHaveAttribute(
+      "href",
+      "/staff/reports",
+    );
+
+    const sidebar = screen.getByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    const operationsLink = within(sidebar).getByRole("link", {
+      name: "Operations workspace",
+    });
+    const bookingsLink = within(sidebar).getByRole("link", {
+      name: "Bookings",
+    });
+    const reportsLink = within(sidebar).getByRole("link", {
+      name: "Reports",
+    });
+
+    expect(bookingsLink).toHaveAttribute("href", "/staff/bookings");
+    expect(reportsLink).toHaveAttribute("href", "/staff/reports");
+
+    await user.click(bookingsLink);
+    expect(
+      await screen.findByRole("heading", { name: "Bookings" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByText("Bookings"),
+    ).toBeInTheDocument();
+    expect(bookingsLink).toHaveAttribute("aria-current", "page");
+    expect(operationsLink).not.toHaveAttribute("aria-current", "page");
+
+    await user.click(reportsLink);
+    expect(
+      await screen.findByRole("heading", { name: "Reports" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByText("Reports"),
+    ).toBeInTheDocument();
+    expect(reportsLink).toHaveAttribute("aria-current", "page");
+    expect(operationsLink).not.toHaveAttribute("aria-current", "page");
+  });
+
+  it("enforces partial RBAC gating between /staff/bookings (booking:read_all) and /staff/reports (report:read)", async () => {
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/services" || config.url === "/providers") {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 50, totalPages: 1 },
+        });
+      }
+      if (config.url === "/bookings") {
+        return makeResponse(config, 200, {
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      if (config.url === "/reports/bookings") {
+        return makeResponse(config, 200, {
+          totalBookings: 0,
+          grossAmount: 0,
+          cancellationFees: 0,
+          realizedRevenue: 0,
+          byStatus: [],
+          byMonth: [],
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    const bookingsOnly = renderRouter("/staff/bookings", {
+      status: "authenticated",
+      accessToken: "partial-bookings-jwt",
+      user: {
+        id: "u-bookings-only",
+        email: "queue@booking.local",
+        fullName: "Queue Reader",
+        role: "STAFF",
+        permissions: ["booking:read_all"],
+      },
+    });
+    expect(bookingsOnly).toBeDefined();
+
+    expect(
+      await screen.findByRole("heading", { name: "Bookings" }),
+    ).toBeInTheDocument();
+    const sidebarA = screen.getByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    expect(
+      within(sidebarA).getByRole("link", { name: "Bookings" }),
+    ).toBeInTheDocument();
+    expect(
+      within(sidebarA).queryByRole("link", { name: "Reports" }),
+    ).toBeNull();
+
+    renderRouter("/staff/reports", {
+      status: "authenticated",
+      accessToken: "partial-bookings-jwt",
+      user: {
+        id: "u-bookings-only",
+        email: "queue@booking.local",
+        fullName: "Queue Reader",
+        role: "STAFF",
+        permissions: ["booking:read_all"],
+      },
+    });
+    expect(
+      await screen.findByRole("heading", { name: "Access restricted" }),
+    ).toBeInTheDocument();
+
+    renderRouter("/staff/reports", {
+      status: "authenticated",
+      accessToken: "partial-reports-jwt",
+      user: {
+        id: "u-reports-only",
+        email: "analyst@booking.local",
+        fullName: "Report Analyst",
+        role: "STAFF",
+        permissions: ["report:read"],
+      },
+    });
+    expect(
+      await screen.findByRole("heading", { name: "Reports" }),
+    ).toBeInTheDocument();
+    const sidebars = screen.getAllByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    const sidebarC = sidebars[sidebars.length - 1];
+    expect(
+      within(sidebarC).getByRole("link", { name: "Reports" }),
+    ).toBeInTheDocument();
+    expect(
+      within(sidebarC).queryByRole("link", { name: "Bookings" }),
+    ).toBeNull();
+    expect(
+      within(sidebarC).queryByRole("link", { name: "Operations workspace" }),
+    ).toBeNull();
+
+    renderRouter("/staff/bookings", {
+      status: "authenticated",
+      accessToken: "partial-reports-jwt",
+      user: {
+        id: "u-reports-only",
+        email: "analyst@booking.local",
+        fullName: "Report Analyst",
+        role: "STAFF",
+        permissions: ["report:read"],
+      },
+    });
+    expect(
+      await screen.findAllByRole("heading", { name: "Access restricted" }),
+    ).toHaveLength(2);
+  });
 });

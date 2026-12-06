@@ -7,6 +7,8 @@ export interface WorkspaceNavItem {
     | "staff"
     | "staff-catalog"
     | "staff-schedules"
+    | "staff-bookings"
+    | "staff-reports"
     | "admin";
   section: string;
   label: string;
@@ -16,6 +18,8 @@ export interface WorkspaceNavItem {
     | "/staff"
     | "/staff/catalog"
     | "/staff/schedules"
+    | "/staff/bookings"
+    | "/staff/reports"
     | "/admin";
   end?: boolean;
   requiredPermissions?: readonly Permission[];
@@ -59,6 +63,20 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
     label: "Schedules",
     to: "/staff/schedules",
     requiredPermissions: ["schedule:manage"],
+  },
+  {
+    id: "staff-bookings",
+    section: "Operations",
+    label: "Bookings",
+    to: "/staff/bookings",
+    requiredPermissions: ["booking:read_all"],
+  },
+  {
+    id: "staff-reports",
+    section: "Operations",
+    label: "Reports",
+    to: "/staff/reports",
+    requiredPermissions: ["report:read"],
   },
   {
     id: "admin",

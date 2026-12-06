@@ -19,10 +19,20 @@ const STAFF_CARDS: readonly DashboardActionCard[] = [
     actionLabel: "Open schedules",
   },
   {
-    title: "Bookings and reports",
+    title: "Booking queue",
     description: "Confirm, complete, or cancel customer reservations.",
-    tone: "pending",
-    statusLabel: "Coming soon",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/bookings",
+    actionLabel: "Open bookings",
+  },
+  {
+    title: "Reports",
+    description: "Track booking totals, status counts, and net revenue.",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/reports",
+    actionLabel: "Open reports",
   },
 ];
 
