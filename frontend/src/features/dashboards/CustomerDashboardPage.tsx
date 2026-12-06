@@ -14,14 +14,18 @@ const CUSTOMER_CARDS: readonly DashboardActionCard[] = [
   {
     title: "Book a time slot",
     description: "Reserve shared seats or a private session.",
-    tone: "pending",
-    statusLabel: "Coming soon",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/",
+    actionLabel: "Browse services",
   },
   {
     title: "My bookings",
     description: "Review upcoming appointments or cancel before start time.",
-    tone: "pending",
-    statusLabel: "Coming soon",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/customer/bookings",
+    actionLabel: "View bookings",
   },
 ];
 

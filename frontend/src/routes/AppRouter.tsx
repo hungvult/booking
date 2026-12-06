@@ -2,15 +2,19 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { PermissionGuard } from "../components/auth/PermissionGuard";
 import { ProtectedLayout } from "../components/layouts/ProtectedLayout";
 import { PublicLayout } from "../components/layouts/PublicLayout";
+import { AdminUsersPage } from "../features/admin/AdminUsersPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
+import { CustomerBookingsPage } from "../features/bookings/CustomerBookingsPage";
 import { ServiceDetailPage } from "../features/catalog/ServiceDetailPage";
 import { AdminDashboardPage } from "../features/dashboards/AdminDashboardPage";
 import { CustomerDashboardPage } from "../features/dashboards/CustomerDashboardPage";
 import { DashboardRedirect } from "../features/dashboards/DashboardRedirect";
 import { StaffDashboardPage } from "../features/dashboards/StaffDashboardPage";
 import { HomePage } from "../features/home/HomePage";
+import { StaffBookingsPage } from "../features/staff/StaffBookingsPage";
 import { StaffCatalogPage } from "../features/staff/StaffCatalogPage";
+import { StaffReportsPage } from "../features/staff/StaffReportsPage";
 import { StaffSchedulesPage } from "../features/staff/StaffSchedulesPage";
 
 export function AppRouter() {
@@ -33,6 +37,10 @@ export function AppRouter() {
             }
           >
             <Route path="/customer" element={<CustomerDashboardPage />} />
+            <Route
+              path="/customer/bookings"
+              element={<CustomerBookingsPage />}
+            />
           </Route>
 
           <Route
@@ -41,6 +49,13 @@ export function AppRouter() {
             }
           >
             <Route path="/staff" element={<StaffDashboardPage />} />
+            <Route path="/staff/bookings" element={<StaffBookingsPage />} />
+          </Route>
+
+          <Route
+            element={<PermissionGuard requiredPermissions={["report:read"]} />}
+          >
+            <Route path="/staff/reports" element={<StaffReportsPage />} />
           </Route>
 
           <Route
@@ -65,6 +80,7 @@ export function AppRouter() {
             element={<PermissionGuard requiredPermissions={["user:manage"]} />}
           >
             <Route path="/admin" element={<AdminDashboardPage />} />
+            <Route path="/admin/users" element={<AdminUsersPage />} />
           </Route>
         </Route>
       </Route>

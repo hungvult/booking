@@ -1,10 +1,28 @@
 import type { Permission } from "../features/auth/authTypes";
 
 export interface WorkspaceNavItem {
-  id: "customer" | "staff" | "staff-catalog" | "staff-schedules" | "admin";
+  id:
+    | "customer"
+    | "customer-bookings"
+    | "staff"
+    | "staff-catalog"
+    | "staff-schedules"
+    | "staff-bookings"
+    | "staff-reports"
+    | "admin"
+    | "admin-users";
   section: string;
   label: string;
-  to: "/customer" | "/staff" | "/staff/catalog" | "/staff/schedules" | "/admin";
+  to:
+    | "/customer"
+    | "/customer/bookings"
+    | "/staff"
+    | "/staff/catalog"
+    | "/staff/schedules"
+    | "/staff/bookings"
+    | "/staff/reports"
+    | "/admin"
+    | "/admin/users";
   end?: boolean;
   requiredPermissions?: readonly Permission[];
   requiredAnyPermissions?: readonly Permission[];
@@ -16,6 +34,14 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
     section: "Self service",
     label: "Customer workspace",
     to: "/customer",
+    end: true,
+    requiredPermissions: ["booking:read_own"],
+  },
+  {
+    id: "customer-bookings",
+    section: "Self service",
+    label: "My bookings",
+    to: "/customer/bookings",
     requiredPermissions: ["booking:read_own"],
   },
   {
@@ -41,10 +67,32 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
     requiredPermissions: ["schedule:manage"],
   },
   {
+    id: "staff-bookings",
+    section: "Operations",
+    label: "Bookings",
+    to: "/staff/bookings",
+    requiredPermissions: ["booking:read_all"],
+  },
+  {
+    id: "staff-reports",
+    section: "Operations",
+    label: "Reports",
+    to: "/staff/reports",
+    requiredPermissions: ["report:read"],
+  },
+  {
     id: "admin",
     section: "Governance",
     label: "Admin governance",
     to: "/admin",
+    end: true,
+    requiredPermissions: ["user:manage"],
+  },
+  {
+    id: "admin-users",
+    section: "Governance",
+    label: "User accounts",
+    to: "/admin/users",
     requiredPermissions: ["user:manage"],
   },
 ];

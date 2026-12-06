@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  CheckCircle2,
   Clock,
   MapPin,
   Minus,
@@ -7,7 +8,7 @@ import {
   Plus,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { extractApiError } from "../../api/errors";
 import type { ApiErrorInfo } from "../../api/errors";
@@ -15,7 +16,13 @@ import { useAppSelector } from "../../app/hooks";
 import { ApiErrorBanner } from "../../components/ApiErrorBanner";
 import { InfoTip } from "../../components/InfoTip";
 import { StatusBadge } from "../../components/StatusBadge";
-import { selectSessionStatus } from "../../features/auth/authSlice";
+import {
+  selectCurrentUser,
+  selectSessionStatus,
+} from "../../features/auth/authSlice";
+import { hasPermission } from "../../features/auth/authUtils";
+import { createBooking } from "../../features/bookings/bookingApi";
+import type { BookingSummary } from "../../features/bookings/bookingTypes";
 import { formatTimeWindow, formatVnd } from "../../utils/formatters";
 import { getPublicServiceById } from "./catalogApi";
 import type { ServiceDetail, ServiceUpcomingSchedule } from "./catalogTypes";
@@ -29,6 +36,17 @@ import {
   isWithinCancellationFeeWindow,
   sortSchedulesByStartTime,
 } from "./serviceBookingUtils";
+
+const STALE_SLOT_ERROR_CODES = new Set([
+  "INSUFFICIENT_CAPACITY",
+  "SLOT_NOT_EMPTY",
+  "INACTIVE_SCHEDULE",
+  "INACTIVE_SERVICE",
+  "INACTIVE_PROVIDER",
+  "INACTIVE_CATEGORY",
+  "PAST_SCHEDULE",
+  "SCHEDULE_NOT_FOUND",
+]);
 
 function computeOccupancyPercent(slot: ServiceUpcomingSchedule): number {
   if (slot.capacity <= 0) {
@@ -45,10 +63,18 @@ interface ServiceLoadState {
   isNotFound: boolean;
 }
 
+interface BookingSubmitState {
+  serviceId: string;
+  isSubmitting: boolean;
+  error: ApiErrorInfo | null;
+  createdBooking: BookingSummary | null;
+}
+
 export function ServiceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const sessionStatus = useAppSelector(selectSessionStatus);
+  const currentUser = useAppSelector(selectCurrentUser);
 
   const [loadState, setLoadState] = useState<ServiceLoadState | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -56,8 +82,28 @@ export function ServiceDetailPage() {
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const [quantity, setQuantity] = useState<number>(1);
   const [buyoutSelected, setBuyoutSelected] = useState<boolean>(false);
+  const [submitState, setSubmitState] = useState<BookingSubmitState | null>(
+    null,
+  );
+  const activeServiceIdRef = useRef<string | undefined>(id);
+
+  useEffect(() => {
+    activeServiceIdRef.current = id;
+  }, [id]);
 
   const requestKey = id ? `${id}::${reloadTick}` : null;
+  const canCreateBooking =
+    sessionStatus === "authenticated" &&
+    hasPermission(currentUser?.permissions, "booking:create");
+  const canReadOwnBookings =
+    sessionStatus === "authenticated" &&
+    hasPermission(currentUser?.permissions, "booking:read_own");
+
+  const activeSubmitState =
+    id && submitState?.serviceId === id ? submitState : null;
+  const isSubmitting = activeSubmitState?.isSubmitting ?? false;
+  const submitError = activeSubmitState?.error ?? null;
+  const createdBooking = activeSubmitState?.createdBooking ?? null;
 
   useEffect(() => {
     if (!id || !requestKey) {
@@ -146,6 +192,15 @@ export function ServiceDetailPage() {
     });
   }, [buyoutSelected, isServiceBookable, quantity, selectedSlot, service]);
 
+  const clearSubmitError = () => {
+    if (!id) return;
+    setSubmitState((prev) =>
+      prev && prev.serviceId === id && prev.error !== null
+        ? { ...prev, error: null }
+        : prev,
+    );
+  };
+
   const handleSelectSlot = (slot: ServiceUpcomingSchedule) => {
     if (
       !service ||
@@ -154,6 +209,11 @@ export function ServiceDetailPage() {
     ) {
       return;
     }
+    setSubmitState((prev) =>
+      prev && prev.serviceId === service.id
+        ? { ...prev, error: null, createdBooking: null }
+        : prev,
+    );
     setSelectedSlotId(slot.id);
     const slotCanBuyout = canBuyoutSchedule(
       slot,
@@ -173,6 +233,125 @@ export function ServiceDetailPage() {
       isServiceBookable,
     });
     setQuantity(nextSummary.quantity);
+  };
+
+  const refreshServiceDetail = async (serviceId: string) => {
+    try {
+      const detail = await getPublicServiceById(serviceId);
+      if (activeServiceIdRef.current !== serviceId || !requestKey) {
+        return;
+      }
+
+      const nowMs = Date.now();
+      const serviceBookable = isServiceAvailable(detail);
+      const sorted = sortSchedulesByStartTime(detail.upcomingSchedules);
+      const matchedSlot = serviceBookable
+        ? (sorted.find(
+            (slot) =>
+              slot.id === selectedSlotId &&
+              isScheduleBookable(slot, detail.bookingMode, nowMs, true),
+          ) ?? null)
+        : null;
+      const nextSlot =
+        matchedSlot ??
+        (serviceBookable
+          ? (sorted.find((slot) =>
+              isScheduleBookable(slot, detail.bookingMode, nowMs, true),
+            ) ?? null)
+          : null);
+
+      setLoadState({
+        key: requestKey,
+        service: detail,
+        error: null,
+        isNotFound: false,
+      });
+      setSelectedSlotId(nextSlot?.id ?? null);
+      if (!nextSlot) {
+        setBuyoutSelected(false);
+        setQuantity(1);
+        return;
+      }
+
+      const slotCanBuyout = canBuyoutSchedule(
+        nextSlot,
+        detail.bookingMode,
+        nowMs,
+        serviceBookable,
+      );
+      const nextBuyout = buyoutSelected && slotCanBuyout;
+      setBuyoutSelected(nextBuyout);
+      const nextSummary = calculateBookingPreview({
+        unitPrice: detail.price,
+        bookingMode: detail.bookingMode,
+        slot: nextSlot,
+        quantity,
+        buyoutSelected: nextBuyout,
+        nowMs,
+        isServiceBookable: serviceBookable,
+      });
+      setQuantity(nextSummary.quantity);
+    } catch {
+      // Preserve current booking receipt or error feedback if background slot refresh fails.
+    }
+  };
+
+  const handleCreateBooking = async () => {
+    if (
+      !service ||
+      !selectedSlot ||
+      !previewSummary ||
+      !canCreateBooking ||
+      isSubmitting
+    ) {
+      return;
+    }
+
+    setSubmitState({
+      serviceId: service.id,
+      isSubmitting: true,
+      error: null,
+      createdBooking: null,
+    });
+
+    try {
+      const booking = await createBooking({
+        scheduleId: selectedSlot.id,
+        quantity: previewSummary.quantity,
+        isExclusive: previewSummary.isExclusive,
+      });
+
+      if (activeServiceIdRef.current !== service.id) {
+        return;
+      }
+
+      setSubmitState({
+        serviceId: service.id,
+        isSubmitting: false,
+        error: null,
+        createdBooking: booking,
+      });
+      await refreshServiceDetail(service.id);
+    } catch (error: unknown) {
+      if (activeServiceIdRef.current !== service.id) {
+        return;
+      }
+
+      const normalized = extractApiError(error);
+      setSubmitState({
+        serviceId: service.id,
+        isSubmitting: false,
+        error: normalized,
+        createdBooking: null,
+      });
+
+      if (
+        STALE_SLOT_ERROR_CODES.has(normalized.code) ||
+        normalized.statusCode === 409
+      ) {
+        await refreshServiceDetail(service.id);
+      }
+    }
   };
 
   if (isLoading) {
@@ -239,6 +418,32 @@ export function ServiceDetailPage() {
       </div>
     );
   }
+
+  const bookingActionControl =
+    sessionStatus !== "authenticated" ? (
+      <Link
+        to="/login"
+        state={{ from: location }}
+        className="inline-flex min-h-[40px] w-full items-center justify-center rounded-[4px] bg-[var(--accent)] px-4 text-[14px] font-medium text-white hover:bg-[var(--accent-hover)]"
+      >
+        Sign in to book
+      </Link>
+    ) : canCreateBooking ? (
+      selectedSlot && previewSummary ? (
+        <button
+          type="button"
+          disabled={isSubmitting}
+          onClick={() => void handleCreateBooking()}
+          className="inline-flex min-h-[40px] w-full items-center justify-center rounded-[4px] bg-[var(--accent)] px-4 text-[14px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isSubmitting ? "Booking..." : "Book now"}
+        </button>
+      ) : null
+    ) : (
+      <p className="rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-ground)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--ink-muted)]">
+        Booking unavailable for this account.
+      </p>
+    );
 
   return (
     <div className="space-y-6 text-left">
@@ -463,6 +668,57 @@ export function ServiceDetailPage() {
             Booking summary
           </h2>
 
+          {submitError && (
+            <ApiErrorBanner error={submitError} className="mt-4" />
+          )}
+
+          {createdBooking && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-4 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 text-[14px] text-[var(--ink-primary)]"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-[var(--ink-primary)]">
+                  <CheckCircle2
+                    size={16}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="shrink-0 text-[var(--accent)]"
+                  />
+                  <span>Booking submitted</span>
+                </div>
+                <StatusBadge status={createdBooking.status} />
+              </div>
+
+              <dl className="mt-2.5 space-y-1 text-[13px] text-[var(--ink-muted)]">
+                <div className="flex items-center justify-between gap-2">
+                  <dt>Reserved seats</dt>
+                  <dd className="tabular-nums font-medium text-[var(--ink-primary)]">
+                    {createdBooking.isExclusive
+                      ? `${createdBooking.reservedSeats} (entire slot)`
+                      : createdBooking.reservedSeats}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt>Total</dt>
+                  <dd className="tabular-nums font-semibold text-[var(--ink-primary)]">
+                    {formatVnd(createdBooking.totalPrice)}
+                  </dd>
+                </div>
+              </dl>
+
+              {canReadOwnBookings && (
+                <Link
+                  to="/customer/bookings"
+                  className="mt-3 inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--accent-border)] bg-[var(--bg-surface)] px-3 text-[13px] font-medium text-[var(--accent)] hover:bg-[var(--bg-subtle)]"
+                >
+                  View my bookings
+                </Link>
+              )}
+            </div>
+          )}
+
           {!isServiceBookable ? (
             <div className="mt-4">
               <p className="rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-ground)] px-3.5 py-2.5 text-[14px] text-[var(--ink-muted)]">
@@ -475,19 +731,7 @@ export function ServiceDetailPage() {
                 Select an available time to review seats and pricing.
               </p>
 
-              {sessionStatus !== "authenticated" ? (
-                <Link
-                  to="/login"
-                  state={{ from: location }}
-                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-[4px] bg-[var(--accent)] px-4 text-[14px] font-medium text-white hover:bg-[var(--accent-hover)]"
-                >
-                  Sign in to book
-                </Link>
-              ) : (
-                <p className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--accent)]">
-                  Online booking opens soon
-                </p>
-              )}
+              {bookingActionControl}
             </div>
           ) : (
             <div className="mt-4 space-y-4">
@@ -501,6 +745,7 @@ export function ServiceDetailPage() {
                       checked={buyoutSelected && previewSummary.canBuyout}
                       onChange={(event) => {
                         const checked = event.target.checked;
+                        clearSubmitError();
                         setBuyoutSelected(checked);
                         const nextSummary = calculateBookingPreview({
                           unitPrice: service.price,
@@ -535,14 +780,15 @@ export function ServiceDetailPage() {
                     type="button"
                     aria-label="Decrease quantity"
                     disabled={previewSummary.quantity <= 1}
-                    onClick={() =>
+                    onClick={() => {
+                      clearSubmitError();
                       setQuantity((prev) =>
                         clampBookingQuantity(
                           prev - 1,
                           previewSummary.maxQuantity,
                         ),
-                      )
-                    }
+                      );
+                    }}
                     className="inline-flex h-9 w-9 items-center justify-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Minus size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -556,6 +802,7 @@ export function ServiceDetailPage() {
                     value={previewSummary.quantity}
                     onChange={(event) => {
                       const parsed = Number(event.target.value);
+                      clearSubmitError();
                       setQuantity(
                         clampBookingQuantity(
                           Number.isFinite(parsed) ? parsed : 1,
@@ -572,14 +819,15 @@ export function ServiceDetailPage() {
                     disabled={
                       previewSummary.quantity >= previewSummary.maxQuantity
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      clearSubmitError();
                       setQuantity((prev) =>
                         clampBookingQuantity(
                           prev + 1,
                           previewSummary.maxQuantity,
                         ),
-                      )
-                    }
+                      );
+                    }}
                     className="inline-flex h-9 w-9 items-center justify-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -621,19 +869,7 @@ export function ServiceDetailPage() {
                 </div>
               </dl>
 
-              {sessionStatus !== "authenticated" ? (
-                <Link
-                  to="/login"
-                  state={{ from: location }}
-                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-[4px] bg-[var(--accent)] px-4 text-[14px] font-medium text-white hover:bg-[var(--accent-hover)]"
-                >
-                  Sign in to book
-                </Link>
-              ) : (
-                <p className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--accent)]">
-                  Online booking opens soon
-                </p>
-              )}
+              {bookingActionControl}
             </div>
           )}
         </aside>

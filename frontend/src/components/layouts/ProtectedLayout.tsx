@@ -1,10 +1,14 @@
 import {
+  BarChart3,
   Briefcase,
   CalendarCheck2,
   CalendarClock,
+  ClipboardCheck,
+  ClipboardList,
   Layers,
   LogOut,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../../app/hooks";
@@ -33,6 +37,9 @@ function renderNavIcon(itemId: WorkspaceNavItem["id"]) {
   if (itemId === "customer") {
     return <CalendarCheck2 size={16} strokeWidth={1.75} aria-hidden="true" />;
   }
+  if (itemId === "customer-bookings") {
+    return <ClipboardList size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
   if (itemId === "staff") {
     return <Briefcase size={16} strokeWidth={1.75} aria-hidden="true" />;
   }
@@ -42,7 +49,16 @@ function renderNavIcon(itemId: WorkspaceNavItem["id"]) {
   if (itemId === "staff-schedules") {
     return <CalendarClock size={16} strokeWidth={1.75} aria-hidden="true" />;
   }
-  return <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
+  if (itemId === "staff-bookings") {
+    return <ClipboardCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (itemId === "staff-reports") {
+    return <BarChart3 size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (itemId === "admin") {
+    return <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  return <Users size={16} strokeWidth={1.75} aria-hidden="true" />;
 }
 
 /** Authenticated workspace shell delegating drawer, topbar, and sidebar chrome to `WorkspaceShell`. */

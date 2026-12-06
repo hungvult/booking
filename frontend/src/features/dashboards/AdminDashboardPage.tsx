@@ -29,8 +29,10 @@ const ADMIN_CARDS: readonly DashboardActionCard[] = [
   {
     title: "User accounts",
     description: "Update team roles and deactivate accounts when needed.",
-    tone: "pending",
-    statusLabel: "Coming soon",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/admin/users",
+    actionLabel: "Manage users",
   },
   {
     title: "Storefront overview",
