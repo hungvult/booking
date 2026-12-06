@@ -11,6 +11,22 @@ const ADMIN_CARDS: readonly DashboardActionCard[] = [
     actionLabel: "Open operations",
   },
   {
+    title: "Catalog",
+    description: "Add or update categories, providers, and service listings.",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/catalog",
+    actionLabel: "Open catalog",
+  },
+  {
+    title: "Schedules",
+    description: "Open time windows and update seat capacity.",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/schedules",
+    actionLabel: "Open schedules",
+  },
+  {
     title: "User accounts",
     description: "Update team roles and deactivate accounts when needed.",
     tone: "pending",

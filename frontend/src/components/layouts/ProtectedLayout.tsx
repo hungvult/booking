@@ -1,4 +1,11 @@
-import { Briefcase, CalendarCheck2, LogOut, ShieldCheck } from "lucide-react";
+import {
+  Briefcase,
+  CalendarCheck2,
+  CalendarClock,
+  Layers,
+  LogOut,
+  ShieldCheck,
+} from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../../app/hooks";
 import {
@@ -6,7 +13,10 @@ import {
   selectCurrentUser,
   selectIsAuthSubmitting,
 } from "../../features/auth/authSlice";
-import { hasAllPermissions } from "../../features/auth/authUtils";
+import {
+  hasAllPermissions,
+  hasAnyPermission,
+} from "../../features/auth/authUtils";
 import {
   getWorkspacePageTitle,
   WORKSPACE_NAV_ITEMS,
@@ -14,7 +24,10 @@ import {
 import type { WorkspaceNavItem } from "../../routes/navigation";
 import { formatRoleLabel } from "../../utils/formatters";
 import { WorkspaceShell } from "./WorkspaceShell";
-import type { WorkspaceShellNavSection } from "./WorkspaceShell";
+import type {
+  WorkspaceShellNavItem,
+  WorkspaceShellNavSection,
+} from "./WorkspaceShell";
 
 function renderNavIcon(itemId: WorkspaceNavItem["id"]) {
   if (itemId === "customer") {
@@ -22,6 +35,12 @@ function renderNavIcon(itemId: WorkspaceNavItem["id"]) {
   }
   if (itemId === "staff") {
     return <Briefcase size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (itemId === "staff-catalog") {
+    return <Layers size={16} strokeWidth={1.75} aria-hidden="true" />;
+  }
+  if (itemId === "staff-schedules") {
+    return <CalendarClock size={16} strokeWidth={1.75} aria-hidden="true" />;
   }
   return <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />;
 }
@@ -34,19 +53,36 @@ export function ProtectedLayout() {
   const currentUser = useAppSelector(selectCurrentUser);
   const isSubmitting = useAppSelector(selectIsAuthSubmitting);
 
-  const navSections: WorkspaceShellNavSection[] = WORKSPACE_NAV_ITEMS.filter(
-    (item) =>
-      hasAllPermissions(currentUser?.permissions, item.requiredPermissions),
-  ).map((item) => ({
-    section: item.section,
-    items: [
-      {
-        id: item.id,
-        label: item.label,
-        to: item.to,
-        icon: renderNavIcon(item.id),
-      },
-    ],
+  const groupedSections = new Map<string, WorkspaceShellNavItem[]>();
+  for (const item of WORKSPACE_NAV_ITEMS) {
+    const passesAll = hasAllPermissions(
+      currentUser?.permissions,
+      item.requiredPermissions,
+    );
+    const passesAny = hasAnyPermission(
+      currentUser?.permissions,
+      item.requiredAnyPermissions,
+    );
+    if (!passesAll || !passesAny) {
+      continue;
+    }
+
+    const sectionItems = groupedSections.get(item.section) ?? [];
+    sectionItems.push({
+      id: item.id,
+      label: item.label,
+      to: item.to,
+      end: item.end,
+      icon: renderNavIcon(item.id),
+    });
+    groupedSections.set(item.section, sectionItems);
+  }
+
+  const navSections: WorkspaceShellNavSection[] = Array.from(
+    groupedSections.entries(),
+  ).map(([section, items]) => ({
+    section,
+    items,
   }));
 
   const pageTitle = getWorkspacePageTitle(location.pathname);

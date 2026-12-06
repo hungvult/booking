@@ -10,6 +10,8 @@ import { CustomerDashboardPage } from "../features/dashboards/CustomerDashboardP
 import { DashboardRedirect } from "../features/dashboards/DashboardRedirect";
 import { StaffDashboardPage } from "../features/dashboards/StaffDashboardPage";
 import { HomePage } from "../features/home/HomePage";
+import { StaffCatalogPage } from "../features/staff/StaffCatalogPage";
+import { StaffSchedulesPage } from "../features/staff/StaffSchedulesPage";
 
 export function AppRouter() {
   return (
@@ -39,6 +41,24 @@ export function AppRouter() {
             }
           >
             <Route path="/staff" element={<StaffDashboardPage />} />
+          </Route>
+
+          <Route
+            element={
+              <PermissionGuard
+                requiredAnyPermissions={["service:manage", "provider:manage"]}
+              />
+            }
+          >
+            <Route path="/staff/catalog" element={<StaffCatalogPage />} />
+          </Route>
+
+          <Route
+            element={
+              <PermissionGuard requiredPermissions={["schedule:manage"]} />
+            }
+          >
+            <Route path="/staff/schedules" element={<StaffSchedulesPage />} />
           </Route>
 
           <Route

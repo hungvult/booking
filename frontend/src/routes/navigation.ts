@@ -1,11 +1,13 @@
 import type { Permission } from "../features/auth/authTypes";
 
 export interface WorkspaceNavItem {
-  id: "customer" | "staff" | "admin";
+  id: "customer" | "staff" | "staff-catalog" | "staff-schedules" | "admin";
   section: string;
   label: string;
-  to: "/customer" | "/staff" | "/admin";
-  requiredPermissions: readonly Permission[];
+  to: "/customer" | "/staff" | "/staff/catalog" | "/staff/schedules" | "/admin";
+  end?: boolean;
+  requiredPermissions?: readonly Permission[];
+  requiredAnyPermissions?: readonly Permission[];
 }
 
 export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
@@ -21,7 +23,22 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
     section: "Operations",
     label: "Operations workspace",
     to: "/staff",
+    end: true,
     requiredPermissions: ["booking:read_all"],
+  },
+  {
+    id: "staff-catalog",
+    section: "Operations",
+    label: "Catalog",
+    to: "/staff/catalog",
+    requiredAnyPermissions: ["service:manage", "provider:manage"],
+  },
+  {
+    id: "staff-schedules",
+    section: "Operations",
+    label: "Schedules",
+    to: "/staff/schedules",
+    requiredPermissions: ["schedule:manage"],
   },
   {
     id: "admin",
@@ -33,8 +50,10 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
 ];
 
 export function getWorkspacePageTitle(pathname: string): string {
-  const matched = WORKSPACE_NAV_ITEMS.find(
-    (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
+  const matched = WORKSPACE_NAV_ITEMS.find((item) =>
+    item.end
+      ? pathname === item.to
+      : pathname === item.to || pathname.startsWith(`${item.to}/`),
   );
   if (matched) {
     return matched.label;

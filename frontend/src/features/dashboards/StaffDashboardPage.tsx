@@ -3,16 +3,20 @@ import type { DashboardActionCard } from "./RoleDashboardShell";
 
 const STAFF_CARDS: readonly DashboardActionCard[] = [
   {
-    title: "Services and providers",
+    title: "Catalog",
     description: "Add or update categories, providers, and service listings.",
-    tone: "pending",
-    statusLabel: "Coming soon",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/catalog",
+    actionLabel: "Open catalog",
   },
   {
     title: "Schedules",
     description: "Open time windows and update seat capacity.",
-    tone: "pending",
-    statusLabel: "Coming soon",
+    tone: "live",
+    statusLabel: "Available",
+    to: "/staff/schedules",
+    actionLabel: "Open schedules",
   },
   {
     title: "Bookings and reports",
