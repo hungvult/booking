@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -10,6 +11,7 @@ import {
   DEFAULT_PAGE,
 } from "../../common/dto/pagination.dto";
 import { PrismaService } from "../../common/prisma/prisma.service";
+import { resolveUtcDateRange } from "../../common/utils/date-range.util";
 import {
   calculateCustomerCancellationFee,
   mapBookingToSummaryDto,
@@ -20,7 +22,10 @@ import {
   PaginatedBookingsResponseDto,
 } from "./dto/bookings-response.dto";
 import { CreateBookingDto } from "./dto/create-booking.dto";
-import { ListMyBookingsQueryDto } from "./dto/list-bookings-query.dto";
+import {
+  ListMyBookingsQueryDto,
+  ManageListBookingsQueryDto,
+} from "./dto/list-bookings-query.dto";
 
 export const BOOKING_SUMMARY_SELECT = {
   id: true,
@@ -94,6 +99,63 @@ interface BookableScheduleSnapshot {
   };
 }
 
+type StaffTransitionAction = "confirm" | "reject" | "complete" | "cancel";
+
+interface StaffTransitionRule {
+  allowedFrom: readonly BookingStatus[];
+  nextStatus: BookingStatus;
+  releaseSeats: boolean;
+  verb: string;
+  buildAuditData: (
+    actorId: string,
+    now: Date,
+  ) => Omit<Prisma.BookingUncheckedUpdateInput, "status">;
+}
+
+const STAFF_TRANSITION_RULES: Record<
+  StaffTransitionAction,
+  StaffTransitionRule
+> = {
+  confirm: {
+    allowedFrom: [BookingStatus.PENDING],
+    nextStatus: BookingStatus.CONFIRMED,
+    releaseSeats: false,
+    verb: "confirm",
+    buildAuditData: (actorId) => ({
+      processedById: actorId,
+    }),
+  },
+  reject: {
+    allowedFrom: [BookingStatus.PENDING],
+    nextStatus: BookingStatus.REJECTED,
+    releaseSeats: true,
+    verb: "reject",
+    buildAuditData: (actorId) => ({
+      processedById: actorId,
+    }),
+  },
+  complete: {
+    allowedFrom: [BookingStatus.CONFIRMED],
+    nextStatus: BookingStatus.COMPLETED,
+    releaseSeats: false,
+    verb: "complete",
+    buildAuditData: (actorId) => ({
+      processedById: actorId,
+    }),
+  },
+  cancel: {
+    allowedFrom: [BookingStatus.PENDING, BookingStatus.CONFIRMED],
+    nextStatus: BookingStatus.CANCELLED,
+    releaseSeats: true,
+    verb: "cancel",
+    buildAuditData: (actorId, now) => ({
+      cancellationFee: 0n,
+      cancelledById: actorId,
+      cancelledAt: now,
+    }),
+  },
+};
+
 @Injectable()
 export class BookingsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -110,9 +172,7 @@ export class BookingsService {
     const normalizedScheduleId = dto.scheduleId.toLowerCase();
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw<
-        Array<{ id: string }>
-      >`SELECT id FROM schedules WHERE id = ${normalizedScheduleId}::uuid FOR UPDATE`;
+      await this.lockSchedule(tx, normalizedScheduleId);
 
       const schedule = await tx.schedule.findUnique({
         where: { id: normalizedScheduleId },
@@ -187,53 +247,33 @@ export class BookingsService {
     customerId: string,
     query: ListMyBookingsQueryDto,
   ): Promise<PaginatedBookingsResponseDto> {
-    const fromDate = query.from
-      ? this.parseIsoTimestamp(query.from, "from")
-      : undefined;
-    const toDate = query.to
-      ? this.parseIsoTimestamp(query.to, "to")
-      : undefined;
-
-    if (fromDate && toDate && fromDate > toDate) {
-      throw new BadRequestException({
-        code: "INVALID_TIME_RANGE",
-        message: "from timestamp must be before or equal to to timestamp",
-      });
-    }
-
-    const bookedAtFilter: Prisma.DateTimeFilter | undefined =
-      fromDate || toDate
-        ? {
-            ...(fromDate ? { gte: fromDate } : {}),
-            ...(toDate ? { lte: toDate } : {}),
-          }
-        : undefined;
-
-    const where: Prisma.BookingWhereInput = {
+    return this.listWithFilter(query, {
       customerId: customerId.toLowerCase(),
-      ...(query.status !== undefined ? { status: query.status } : {}),
-      ...(bookedAtFilter ? { bookedAt: bookedAtFilter } : {}),
+    });
+  }
+
+  /** Lists all bookings for staff/admin queue management with optional status, entity, and `bookedAt` filters. */
+  async listManage(
+    query: ManageListBookingsQueryDto,
+  ): Promise<PaginatedBookingsResponseDto> {
+    const scheduleFilter: Prisma.ScheduleWhereInput = {
+      ...(query.serviceId ? { serviceId: query.serviceId.toLowerCase() } : {}),
+      ...(query.providerId
+        ? { service: { providerId: query.providerId.toLowerCase() } }
+        : {}),
     };
 
-    const page = query.page ?? DEFAULT_PAGE;
-    const limit = query.limit ?? DEFAULT_LIMIT;
-    const skip = (page - 1) * limit;
-
-    const [rows, total] = await Promise.all([
-      this.prisma.booking.findMany({
-        where,
-        select: BOOKING_SUMMARY_SELECT,
-        orderBy: [{ bookedAt: "desc" }, { id: "asc" }],
-        skip,
-        take: limit,
-      }),
-      this.prisma.booking.count({ where }),
-    ]);
-
-    return {
-      data: rows.map(mapBookingToSummaryDto),
-      meta: buildPaginationMeta(total, page, limit),
-    };
+    return this.listWithFilter(query, {
+      ...(query.customerId
+        ? { customerId: query.customerId.toLowerCase() }
+        : {}),
+      ...(query.scheduleId
+        ? { scheduleId: query.scheduleId.toLowerCase() }
+        : {}),
+      ...(Object.keys(scheduleFilter).length > 0
+        ? { schedule: scheduleFilter }
+        : {}),
+    });
   }
 
   /** Returns a booking owned by the customer, throwing `404` for missing or non-owned IDs. */
@@ -254,6 +294,49 @@ export class BookingsService {
     }
 
     return mapBookingToSummaryDto(booking);
+  }
+
+  /** Returns any booking by ID for staff/admin queue inspection. */
+  async findManageById(id: string): Promise<BookingSummaryDto> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: id.toLowerCase() },
+      select: BOOKING_SUMMARY_SELECT,
+    });
+
+    if (!booking) {
+      throw this.bookingNotFound();
+    }
+
+    return mapBookingToSummaryDto(booking);
+  }
+
+  /** Confirms a `PENDING` booking as staff/admin without wall-clock restrictions. */
+  async confirmByStaff(
+    id: string,
+    actorId: string,
+  ): Promise<BookingSummaryDto> {
+    return this.transitionByStaff(id, actorId, "confirm");
+  }
+
+  /** Rejects a `PENDING` booking as staff/admin, releasing its reserved seats at 0% fee. */
+  async rejectByStaff(id: string, actorId: string): Promise<BookingSummaryDto> {
+    return this.transitionByStaff(id, actorId, "reject");
+  }
+
+  /** Marks a `CONFIRMED` booking as `COMPLETED` as staff/admin. */
+  async completeByStaff(
+    id: string,
+    actorId: string,
+  ): Promise<BookingSummaryDto> {
+    return this.transitionByStaff(id, actorId, "complete");
+  }
+
+  /**
+   * Cancels a `PENDING` or `CONFIRMED` booking as staff/admin at 0% fee,
+   * releasing reserved seats while preserving `processedById`.
+   */
+  async cancelByStaff(id: string, actorId: string): Promise<BookingSummaryDto> {
+    return this.transitionByStaff(id, actorId, "cancel");
   }
 
   /**
@@ -278,9 +361,7 @@ export class BookingsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw<
-        Array<{ id: string }>
-      >`SELECT id FROM schedules WHERE id = ${found.scheduleId}::uuid FOR UPDATE`;
+      await this.lockSchedule(tx, found.scheduleId);
 
       const booking = await tx.booking.findFirst({
         where: {
@@ -335,6 +416,122 @@ export class BookingsService {
     });
   }
 
+  private async listWithFilter(
+    query: ListMyBookingsQueryDto,
+    extraWhere: Prisma.BookingWhereInput,
+  ): Promise<PaginatedBookingsResponseDto> {
+    const { fromDate, toDate } = resolveUtcDateRange(query.from, query.to);
+
+    const bookedAtFilter: Prisma.DateTimeFilter | undefined =
+      fromDate || toDate
+        ? {
+            ...(fromDate ? { gte: fromDate } : {}),
+            ...(toDate ? { lte: toDate } : {}),
+          }
+        : undefined;
+
+    const where: Prisma.BookingWhereInput = {
+      ...extraWhere,
+      ...(query.status !== undefined ? { status: query.status } : {}),
+      ...(bookedAtFilter ? { bookedAt: bookedAtFilter } : {}),
+    };
+
+    const page = query.page ?? DEFAULT_PAGE;
+    const limit = query.limit ?? DEFAULT_LIMIT;
+    const skip = (page - 1) * limit;
+
+    const [rows, total] = await Promise.all([
+      this.prisma.booking.findMany({
+        where,
+        select: BOOKING_SUMMARY_SELECT,
+        orderBy: [{ bookedAt: "desc" }, { id: "asc" }],
+        skip,
+        take: limit,
+      }),
+      this.prisma.booking.count({ where }),
+    ]);
+
+    return {
+      data: rows.map(mapBookingToSummaryDto),
+      meta: buildPaginationMeta(total, page, limit),
+    };
+  }
+
+  private async transitionByStaff(
+    id: string,
+    actorId: string,
+    action: StaffTransitionAction,
+  ): Promise<BookingSummaryDto> {
+    const targetId = id.toLowerCase();
+    const normalizedActorId = actorId.toLowerCase();
+    const rule = STAFF_TRANSITION_RULES[action];
+
+    const found = await this.prisma.booking.findUnique({
+      where: { id: targetId },
+      select: {
+        id: true,
+        scheduleId: true,
+      },
+    });
+
+    if (!found) {
+      throw this.bookingNotFound();
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockSchedule(tx, found.scheduleId);
+
+      const booking = await tx.booking.findUnique({
+        where: { id: found.id },
+        select: {
+          id: true,
+          status: true,
+          reservedSeats: true,
+        },
+      });
+
+      if (!booking) {
+        throw this.bookingNotFound();
+      }
+
+      if (!rule.allowedFrom.includes(booking.status)) {
+        throw new ConflictException({
+          code: "INVALID_BOOKING_TRANSITION",
+          message: `Cannot ${rule.verb} a booking in ${booking.status} status`,
+        });
+      }
+
+      if (rule.releaseSeats) {
+        await tx.schedule.update({
+          where: { id: found.scheduleId },
+          data: {
+            bookedCount: { decrement: booking.reservedSeats },
+          },
+        });
+      }
+
+      const updated = await tx.booking.update({
+        where: { id: booking.id },
+        data: {
+          status: rule.nextStatus,
+          ...rule.buildAuditData(normalizedActorId, new Date()),
+        },
+        select: BOOKING_SUMMARY_SELECT,
+      });
+
+      return mapBookingToSummaryDto(updated);
+    });
+  }
+
+  private async lockSchedule(
+    tx: Prisma.TransactionClient,
+    scheduleId: string,
+  ): Promise<void> {
+    await tx.$queryRaw<
+      Array<{ id: string }>
+    >`SELECT id FROM schedules WHERE id = ${scheduleId}::uuid FOR UPDATE`;
+  }
+
   private assertActiveBookableSchedule(
     schedule: BookableScheduleSnapshot,
     now: Date,
@@ -369,17 +566,6 @@ export class BookingsService {
         message: "Cannot book a past or already started schedule",
       });
     }
-  }
-
-  private parseIsoTimestamp(raw: string, fieldName: string): Date {
-    const parsed = new Date(raw);
-    if (Number.isNaN(parsed.getTime())) {
-      throw new BadRequestException({
-        code: "INVALID_TIMESTAMP",
-        message: `${fieldName} must be a valid ISO-8601 timestamp`,
-      });
-    }
-    return parsed;
   }
 
   private bookingNotFound(): NotFoundException {
