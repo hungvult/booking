@@ -3,6 +3,8 @@ import { ROLE_PERMISSIONS } from "./authTypes";
 import {
   getUtf8ByteLength,
   hasAllPermissions,
+  hasAnyPermission,
+  hasPermission,
   readSafeRedirectFromState,
   resolveRoleHomePath,
   sanitizeRedirectTarget,
@@ -105,6 +107,22 @@ describe("authUtils", () => {
       ]),
     ).toBe(false);
     expect(hasAllPermissions(undefined, ["service:read"])).toBe(false);
+
+    expect(hasPermission(ROLE_PERMISSIONS.STAFF, "service:manage")).toBe(true);
+    expect(hasPermission(ROLE_PERMISSIONS.STAFF, "user:manage")).toBe(false);
+    expect(hasPermission(undefined, "service:read")).toBe(false);
+
+    expect(
+      hasAnyPermission(
+        ["provider:manage"],
+        ["service:manage", "provider:manage"],
+      ),
+    ).toBe(true);
+    expect(
+      hasAnyPermission(["service:read"], ["service:manage", "provider:manage"]),
+    ).toBe(false);
+    expect(hasAnyPermission(["service:read"], [])).toBe(true);
+    expect(hasAnyPermission(undefined, ["service:manage"])).toBe(false);
 
     expect(resolveRoleHomePath("ADMIN", ROLE_PERMISSIONS.ADMIN)).toBe("/admin");
     expect(resolveRoleHomePath("STAFF", ROLE_PERMISSIONS.STAFF)).toBe("/staff");

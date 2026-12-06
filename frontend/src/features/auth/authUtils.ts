@@ -161,6 +161,17 @@ export function readSafeRedirectFromState(state: unknown): string | null {
   return null;
 }
 
+/** Evaluates whether the granted permissions include a single required permission. */
+export function hasPermission(
+  granted: readonly Permission[] | undefined,
+  required: Permission,
+): boolean {
+  if (!granted) {
+    return false;
+  }
+  return granted.includes(required);
+}
+
 /** Evaluates whether the granted permissions satisfy every required permission cleanly. */
 export function hasAllPermissions(
   granted: readonly Permission[] | undefined,
@@ -175,6 +186,22 @@ export function hasAllPermissions(
 
   const grantedSet = new Set(granted);
   return required.every((permission) => grantedSet.has(permission));
+}
+
+/** Evaluates whether the granted permissions satisfy at least one optional permission. */
+export function hasAnyPermission(
+  granted: readonly Permission[] | undefined,
+  anyPermissions?: readonly Permission[],
+): boolean {
+  if (!granted) {
+    return false;
+  }
+  if (!anyPermissions || anyPermissions.length === 0) {
+    return true;
+  }
+
+  const grantedSet = new Set(granted);
+  return anyPermissions.some((permission) => grantedSet.has(permission));
 }
 
 /** Resolves default landing route for an authenticated user by permissions then role. */

@@ -405,10 +405,10 @@ export async function updateSchedule(
   payload: UpdateSchedulePayload,
 ): Promise<ScheduleSummary> {
   const body: UpdateSchedulePayload = {};
-  if (payload.startTime !== undefined) {
+  if (payload.startTime !== undefined && payload.startTime.trim().length > 0) {
     body.startTime = toExplicitIsoString(payload.startTime);
   }
-  if (payload.endTime !== undefined) {
+  if (payload.endTime !== undefined && payload.endTime.trim().length > 0) {
     body.endTime = toExplicitIsoString(payload.endTime);
   }
   if (payload.capacity !== undefined) {

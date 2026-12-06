@@ -505,9 +505,19 @@ describe("catalogApi", () => {
       expect("startTime" in updateBody).toBe(false);
       expect("endTime" in updateBody).toBe(false);
 
+      await updateSchedule("sch-1", {
+        startTime: "   ",
+        endTime: "",
+        capacity: 10,
+      });
+      const blankTimeUpdateBody = parseBody(captured[4].data);
+      expect(blankTimeUpdateBody).toEqual({ capacity: 10 });
+      expect("startTime" in blankTimeUpdateBody).toBe(false);
+      expect("endTime" in blankTimeUpdateBody).toBe(false);
+
       await updateScheduleStatus("sch-1", { isActive: false });
-      expect(captured[4].url).toBe("/schedules/sch-1/status");
-      expect(parseBody(captured[4].data)).toEqual({ isActive: false });
+      expect(captured[5].url).toBe("/schedules/sch-1/status");
+      expect(parseBody(captured[5].data)).toEqual({ isActive: false });
     });
   });
 

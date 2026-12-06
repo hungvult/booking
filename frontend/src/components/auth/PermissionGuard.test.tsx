@@ -19,6 +19,7 @@ function renderGuardRoute(
   authOverride: Partial<AuthState>,
   requiredPermissions: readonly Permission[] = ["user:manage"],
   initialPath = "/admin?tab=users",
+  requiredAnyPermissions?: readonly Permission[],
 ) {
   const testStore = createAppStore({
     preloadedState: {
@@ -36,7 +37,10 @@ function renderGuardRoute(
           <Route path="/login" element={<LoginSpy />} />
           <Route
             element={
-              <PermissionGuard requiredPermissions={requiredPermissions} />
+              <PermissionGuard
+                requiredPermissions={requiredPermissions}
+                requiredAnyPermissions={requiredAnyPermissions}
+              />
             }
           >
             <Route path="/admin" element={<div>Protected Admin Content</div>} />
@@ -121,5 +125,80 @@ describe("PermissionGuard", () => {
     );
 
     expect(screen.getByText("Protected Admin Content")).toBeInTheDocument();
+  });
+
+  it("allows access when at least one requiredAnyPermissions matches and denies when none match", () => {
+    renderGuardRoute(
+      {
+        status: "authenticated",
+        accessToken: "partial-staff-jwt",
+        user: {
+          id: "u-partial",
+          email: "catalog@booking.local",
+          fullName: "Catalog Editor",
+          role: "STAFF",
+          permissions: ["provider:manage"],
+        },
+      },
+      [],
+      "/admin",
+      ["service:manage", "provider:manage"],
+    );
+
+    expect(screen.getByText("Protected Admin Content")).toBeInTheDocument();
+  });
+
+  it("blocks access when requiredAnyPermissions fails even if requiredPermissions is empty", () => {
+    renderGuardRoute(
+      {
+        status: "authenticated",
+        accessToken: "cust-jwt",
+        user: {
+          id: "u-cust",
+          email: "customer@booking.local",
+          fullName: "Customer User",
+          role: "CUSTOMER",
+          permissions: ["service:read"],
+        },
+      },
+      [],
+      "/admin",
+      ["service:manage", "provider:manage"],
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "Access restricted" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Service: Manage")).toBeInTheDocument();
+    expect(screen.getByText("Provider: Manage")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Protected Admin Content"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("blocks access when combined AND/OR requirements fail", () => {
+    renderGuardRoute(
+      {
+        status: "authenticated",
+        accessToken: "cust-jwt",
+        user: {
+          id: "u-cust",
+          email: "customer@booking.local",
+          fullName: "Customer User",
+          role: "CUSTOMER",
+          permissions: ["service:read", "service:manage"],
+        },
+      },
+      ["booking:read_all"],
+      "/admin",
+      ["service:manage", "provider:manage"],
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "Access restricted" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Protected Admin Content"),
+    ).not.toBeInTheDocument();
   });
 });
