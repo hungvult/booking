@@ -99,6 +99,18 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
     expect(
       await screen.findByRole("heading", { name: "Customer workspace" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Book a time slot" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Browse services" })).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ href: expect.stringMatching(/\/$/) }),
+      ]),
+    );
+    expect(
+      screen.getByRole("heading", { name: "My bookings" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Coming soon")).toHaveLength(2);
     const accountSummary = screen.getByText("Account details");
     const accountDetails = accountSummary.closest("details");
     expect(accountDetails).not.toBeNull();
