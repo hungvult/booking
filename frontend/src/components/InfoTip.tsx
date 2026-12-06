@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 interface InfoTipProps {
   label?: string;
+  align?: "left" | "right";
   children: ReactNode;
   className?: string;
 }
@@ -11,6 +12,7 @@ interface InfoTipProps {
 /** Accessible inline `?` disclosure button with hairline popover and outside/Escape dismissal. */
 export function InfoTip({
   label = "More information",
+  align = "left",
   children,
   className,
 }: InfoTipProps) {
@@ -70,7 +72,7 @@ export function InfoTip({
           id={popoverId}
           role="region"
           aria-label={label}
-          className="absolute top-full left-0 z-30 mt-1.5 w-64 rounded-[6px] border border-[var(--border-rule)] bg-[var(--bg-surface)] p-3 text-left text-[13px] leading-[1.45] text-[var(--ink-muted)]"
+          className={`absolute top-full z-30 mt-1.5 w-64 rounded-[6px] border border-[var(--border-rule)] bg-[var(--bg-surface)] p-3 text-left text-[13px] leading-[1.45] text-[var(--ink-muted)] ${align === "right" ? "right-0" : "left-0"}`}
         >
           {children}
         </div>

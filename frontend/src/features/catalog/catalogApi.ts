@@ -158,7 +158,9 @@ export async function listManageServices(
 }
 
 export async function getPublicServiceById(id: string): Promise<ServiceDetail> {
-  const response = await apiClient.get<ServiceDetail>(`/services/${id}`);
+  const response = await apiClient.get<ServiceDetail>(
+    `/services/${encodeURIComponent(id)}`,
+  );
   return response.data;
 }
 
@@ -212,7 +214,7 @@ export async function updateService(
   }
 
   const response = await apiClient.patch<ServiceSummary>(
-    `/services/${id}`,
+    `/services/${encodeURIComponent(id)}`,
     body,
   );
   return response.data;
@@ -223,7 +225,7 @@ export async function updateServiceStatus(
   payload: UpdateCatalogStatusPayload,
 ): Promise<ServiceSummary> {
   const response = await apiClient.patch<ServiceSummary>(
-    `/services/${id}/status`,
+    `/services/${encodeURIComponent(id)}/status`,
     { isActive: payload.isActive },
   );
   return response.data;
@@ -262,9 +264,12 @@ export async function updateCategory(
   id: string,
   payload: UpdateCategoryPayload,
 ): Promise<Category> {
-  const response = await apiClient.patch<Category>(`/categories/${id}`, {
-    name: payload.name.trim(),
-  });
+  const response = await apiClient.patch<Category>(
+    `/categories/${encodeURIComponent(id)}`,
+    {
+      name: payload.name.trim(),
+    },
+  );
   return response.data;
 }
 
@@ -272,9 +277,12 @@ export async function updateCategoryStatus(
   id: string,
   payload: UpdateCatalogStatusPayload,
 ): Promise<Category> {
-  const response = await apiClient.patch<Category>(`/categories/${id}/status`, {
-    isActive: payload.isActive,
-  });
+  const response = await apiClient.patch<Category>(
+    `/categories/${encodeURIComponent(id)}/status`,
+    {
+      isActive: payload.isActive,
+    },
+  );
   return response.data;
 }
 
@@ -334,7 +342,10 @@ export async function updateProvider(
     body.phone = phone;
   }
 
-  const response = await apiClient.patch<Provider>(`/providers/${id}`, body);
+  const response = await apiClient.patch<Provider>(
+    `/providers/${encodeURIComponent(id)}`,
+    body,
+  );
   return response.data;
 }
 
@@ -342,9 +353,12 @@ export async function updateProviderStatus(
   id: string,
   payload: UpdateCatalogStatusPayload,
 ): Promise<Provider> {
-  const response = await apiClient.patch<Provider>(`/providers/${id}/status`, {
-    isActive: payload.isActive,
-  });
+  const response = await apiClient.patch<Provider>(
+    `/providers/${encodeURIComponent(id)}/status`,
+    {
+      isActive: payload.isActive,
+    },
+  );
   return response.data;
 }
 
@@ -402,7 +416,7 @@ export async function updateSchedule(
   }
 
   const response = await apiClient.patch<ScheduleSummary>(
-    `/schedules/${id}`,
+    `/schedules/${encodeURIComponent(id)}`,
     body,
   );
   return response.data;
@@ -413,7 +427,7 @@ export async function updateScheduleStatus(
   payload: UpdateCatalogStatusPayload,
 ): Promise<ScheduleSummary> {
   const response = await apiClient.patch<ScheduleSummary>(
-    `/schedules/${id}/status`,
+    `/schedules/${encodeURIComponent(id)}/status`,
     { isActive: payload.isActive },
   );
   return response.data;

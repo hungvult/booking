@@ -3,6 +3,7 @@ import { ROLE_PERMISSIONS } from "./authTypes";
 import {
   getUtf8ByteLength,
   hasAllPermissions,
+  readSafeRedirectFromState,
   resolveRoleHomePath,
   sanitizeRedirectTarget,
   validateLoginInput,
@@ -78,6 +79,19 @@ describe("authUtils", () => {
     expect(sanitizeRedirectTarget("/register?next=/admin")).toBeNull();
     expect(sanitizeRedirectTarget("/admin\r\n")).toBeNull();
     expect(sanitizeRedirectTarget("/admin\r\nevil")).toBeNull();
+
+    expect(
+      readSafeRedirectFromState({
+        from: {
+          pathname: "/services/svc-1",
+          search: "?slot=2",
+          hash: "#times",
+        },
+      }),
+    ).toBe("/services/svc-1?slot=2#times");
+    expect(
+      readSafeRedirectFromState({ from: { pathname: "//evil.example.com" } }),
+    ).toBeNull();
   });
 
   it("checks permissions fail-closed and resolves home routes by permissions/role", () => {

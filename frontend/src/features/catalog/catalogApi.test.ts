@@ -510,4 +510,39 @@ describe("catalogApi", () => {
       expect(parseBody(captured[4].data)).toEqual({ isActive: false });
     });
   });
+
+  describe("path id encoding", () => {
+    it("encodes path id parameters across service, category, provider, and schedule endpoints", async () => {
+      const captured: string[] = [];
+      apiClient.defaults.adapter = async (config) => {
+        captured.push(config.url ?? "");
+        return makeResponse(config, 200, {});
+      };
+
+      const rawId = "id/with spaces?x=1";
+      const encodedId = encodeURIComponent(rawId);
+
+      await getPublicServiceById(rawId);
+      await updateService(rawId, { name: "Updated" });
+      await updateServiceStatus(rawId, { isActive: true });
+      await updateCategory(rawId, { name: "Updated" });
+      await updateCategoryStatus(rawId, { isActive: false });
+      await updateProvider(rawId, { name: "Updated" });
+      await updateProviderStatus(rawId, { isActive: true });
+      await updateSchedule(rawId, { capacity: 5 });
+      await updateScheduleStatus(rawId, { isActive: false });
+
+      expect(captured).toEqual([
+        `/services/${encodedId}`,
+        `/services/${encodedId}`,
+        `/services/${encodedId}/status`,
+        `/categories/${encodedId}`,
+        `/categories/${encodedId}/status`,
+        `/providers/${encodedId}`,
+        `/providers/${encodedId}/status`,
+        `/schedules/${encodedId}`,
+        `/schedules/${encodedId}/status`,
+      ]);
+    });
+  });
 });
