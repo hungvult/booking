@@ -279,9 +279,28 @@ describe("AppRouter, ProtectedLayout, and Role Dashboards", () => {
             slug: "pilates",
             isActive: true,
           },
+          serviceUnits: [
+            {
+              id: "unit-route-1",
+              serviceId: "svc-route-1",
+              name: "Studio A",
+              isActive: true,
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-01T00:00:00.000Z",
+            },
+          ],
           upcomingSchedules: [],
           createdAt: "2026-12-01T00:00:00.000Z",
           updatedAt: "2026-12-01T00:00:00.000Z",
+        });
+      }
+      if (config.url === "/services/svc-route-1/availability") {
+        return makeResponse(config, 200, {
+          serviceId: "svc-route-1",
+          serviceUnits: [
+            { id: "unit-route-1", name: "Studio A", isActive: true },
+          ],
+          slots: [],
         });
       }
       throw makeHttpError(config, 404, {});

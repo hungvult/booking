@@ -460,6 +460,9 @@ export function CustomerBookingsPage() {
                         <p className="text-[14px] text-[var(--ink-muted)]">
                           {booking.schedule.service.provider.name}
                         </p>
+                        <p className="text-[13px] text-[var(--ink-muted)]">
+                          {booking.schedule.serviceUnit.name}
+                        </p>
                       </div>
 
                       <StatusBadge status={booking.status} />

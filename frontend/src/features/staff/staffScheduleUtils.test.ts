@@ -10,6 +10,7 @@ import {
 function makeSlot(overrides: Partial<ScheduleSummary> = {}): ScheduleSummary {
   return {
     id: "sch-1",
+    serviceUnitId: "unit-1",
     serviceId: "svc-1",
     startTime: "2027-01-10T09:00:00.000Z",
     endTime: "2027-01-10T10:00:00.000Z",
@@ -18,6 +19,11 @@ function makeSlot(overrides: Partial<ScheduleSummary> = {}): ScheduleSummary {
     remainingSeats: 10,
     isActive: true,
     availability: "OPEN",
+    serviceUnit: {
+      id: "unit-1",
+      name: "Default",
+      isActive: true,
+    },
     service: {
       id: "svc-1",
       name: "Morning Strength",

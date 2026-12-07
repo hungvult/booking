@@ -114,6 +114,16 @@ const SERVICES: ServiceSummary[] = [
       slug: "fitness",
       isActive: true,
     },
+    serviceUnits: [
+      {
+        id: "unit-gym-1",
+        serviceId: "svc-gym",
+        name: "Default",
+        isActive: true,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
   },
@@ -141,6 +151,16 @@ const SERVICES: ServiceSummary[] = [
       slug: "wellness",
       isActive: true,
     },
+    serviceUnits: [
+      {
+        id: "unit-spa-1",
+        serviceId: "svc-spa",
+        name: "Suite 1",
+        isActive: true,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
   },
