@@ -1,14 +1,20 @@
 import { ValidationPipe } from "@nestjs/common";
 import { BookingStatus } from "@prisma/client";
 import {
+  BatchBookingResponseDto,
   BookingCategoryRefDto,
   BookingCustomerRefDto,
   BookingProviderRefDto,
   BookingScheduleRefDto,
   BookingServiceRefDto,
+  BookingServiceUnitRefDto,
   BookingSummaryDto,
   PaginatedBookingsResponseDto,
 } from "./bookings-response.dto";
+import {
+  CreateBatchBookingDto,
+  MAX_BATCH_BOOKING_ITEMS,
+} from "./create-batch-booking.dto";
 import { CreateBookingDto, MAX_BOOKING_QUANTITY } from "./create-booking.dto";
 import {
   ListMyBookingsQueryDto,
@@ -115,6 +121,7 @@ describe("Bookings DTOs", () => {
     const rejectedQueries: unknown[] = [
       { customerId: UUID_1 },
       { serviceId: UUID_1 },
+      { serviceUnitId: UUID_1 },
       { providerId: UUID_1 },
       { scheduleId: UUID_1 },
       { status: "INVALID" },
@@ -142,6 +149,7 @@ describe("Bookings DTOs", () => {
         to: "2027-01-11T00:00:00Z",
         customerId: UUID_1,
         serviceId: UUID_2,
+        serviceUnitId: UUID_3,
         providerId: UUID_3,
         scheduleId: UUID_4,
         page: "1",
@@ -156,6 +164,7 @@ describe("Bookings DTOs", () => {
       to: "2027-01-11T00:00:00Z",
       customerId: UUID_1,
       serviceId: UUID_2,
+      serviceUnitId: UUID_3,
       providerId: UUID_3,
       scheduleId: UUID_4,
       page: 1,
@@ -165,6 +174,7 @@ describe("Bookings DTOs", () => {
     const invalidQueries: unknown[] = [
       { customerId: "bad-uuid" },
       { serviceId: "bad-uuid" },
+      { serviceUnitId: "bad-uuid" },
       { providerId: "bad-uuid" },
       { scheduleId: "bad-uuid" },
       { unknownField: "nope" },
@@ -180,13 +190,68 @@ describe("Bookings DTOs", () => {
     }
   });
 
+  it("validates CreateBatchBookingDto for 1..20 items and rejects empty, >20, or invalid nested items", async () => {
+    const single = await pipe.transform(
+      { items: [{ scheduleId: UUID_1, quantity: 2 }] },
+      { type: "body", metatype: CreateBatchBookingDto },
+    );
+    expect(single).toEqual({
+      items: [{ scheduleId: UUID_1, quantity: 2 }],
+    });
+
+    const atMax = await pipe.transform(
+      {
+        items: Array.from({ length: MAX_BATCH_BOOKING_ITEMS }, () => ({
+          scheduleId: UUID_1,
+          quantity: 1,
+          isExclusive: false,
+        })),
+      },
+      { type: "body", metatype: CreateBatchBookingDto },
+    );
+    expect(atMax.items).toHaveLength(MAX_BATCH_BOOKING_ITEMS);
+
+    const invalidBatches: unknown[] = [
+      {},
+      { items: [] },
+      { items: "not-an-array" },
+      { items: [{ scheduleId: UUID_1, quantity: 1 }], extra: true },
+      {
+        items: Array.from({ length: MAX_BATCH_BOOKING_ITEMS + 1 }, () => ({
+          scheduleId: UUID_1,
+          quantity: 1,
+        })),
+      },
+      { items: [{ scheduleId: "bad-uuid", quantity: 1 }] },
+      { items: [{ scheduleId: UUID_1, quantity: 0 }] },
+      { items: [{ scheduleId: UUID_1, quantity: 1, extra: "bad" }] },
+      { items: [null] },
+      { items: ["not-an-object"] },
+    ];
+
+    for (const payload of invalidBatches) {
+      await expect(
+        pipe.transform(payload, {
+          type: "body",
+          metatype: CreateBatchBookingDto,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
   it("exposes response DTO classes for Swagger serialization", () => {
     expect(new BookingCustomerRefDto()).toBeInstanceOf(BookingCustomerRefDto);
     expect(new BookingProviderRefDto()).toBeInstanceOf(BookingProviderRefDto);
     expect(new BookingCategoryRefDto()).toBeInstanceOf(BookingCategoryRefDto);
+    expect(new BookingServiceUnitRefDto()).toBeInstanceOf(
+      BookingServiceUnitRefDto,
+    );
     expect(new BookingServiceRefDto()).toBeInstanceOf(BookingServiceRefDto);
     expect(new BookingScheduleRefDto()).toBeInstanceOf(BookingScheduleRefDto);
     expect(new BookingSummaryDto()).toBeInstanceOf(BookingSummaryDto);
+    expect(new BatchBookingResponseDto()).toBeInstanceOf(
+      BatchBookingResponseDto,
+    );
     expect(new PaginatedBookingsResponseDto()).toBeInstanceOf(
       PaginatedBookingsResponseDto,
     );
@@ -201,9 +266,18 @@ describe("Bookings DTOs", () => {
       BookingSummaryDto.prototype,
       "cancellationFee",
     ) as { type?: string; format?: string } | undefined;
+    const batchTotalAmountMeta = Reflect.getMetadata(
+      "swagger/apiModelProperties",
+      BatchBookingResponseDto.prototype,
+      "totalAmount",
+    ) as { type?: string; format?: string } | undefined;
 
     expect(totalPriceMeta).toMatchObject({ type: "integer", format: "int64" });
     expect(cancellationFeeMeta).toMatchObject({
+      type: "integer",
+      format: "int64",
+    });
+    expect(batchTotalAmountMeta).toMatchObject({
       type: "integer",
       format: "int64",
     });

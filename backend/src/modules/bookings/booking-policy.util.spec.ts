@@ -592,12 +592,18 @@ describe("booking-policy.util", () => {
         },
         schedule: {
           id: "33333333-3333-4333-8333-333333333333",
+          serviceUnitId: "88888888-8888-4888-8888-888888888888",
           serviceId: "55555555-5555-4555-8555-555555555555",
           startTime,
           endTime,
           capacity: 10_000,
           bookedCount: 10_000,
           isActive: true,
+          serviceUnit: {
+            id: "88888888-8888-4888-8888-888888888888",
+            name: "Court A",
+            isActive: true,
+          },
           service: {
             id: "55555555-5555-4555-8555-555555555555",
             name: "Private Mega Pavilion",
@@ -644,12 +650,18 @@ describe("booking-policy.util", () => {
         },
         schedule: {
           id: "33333333-3333-4333-8333-333333333333",
+          serviceUnitId: "88888888-8888-4888-8888-888888888888",
           serviceId: "55555555-5555-4555-8555-555555555555",
           startTime,
           endTime,
           capacity: 10_000,
           bookedCount: 10_000,
           isActive: true,
+          serviceUnit: {
+            id: "88888888-8888-4888-8888-888888888888",
+            name: "Court A",
+            isActive: true,
+          },
           service: {
             id: "55555555-5555-4555-8555-555555555555",
             name: "Private Mega Pavilion",
@@ -698,12 +710,18 @@ describe("booking-policy.util", () => {
         },
         schedule: {
           id: "33333333-3333-4333-8333-333333333333",
+          serviceUnitId: "88888888-8888-4888-8888-888888888888",
           serviceId: "55555555-5555-4555-8555-555555555555",
           startTime: new Date("2027-01-10T09:00:00.000Z"),
           endTime: new Date("2027-01-10T10:00:00.000Z"),
           capacity: 10,
           bookedCount: 1,
           isActive: true,
+          serviceUnit: {
+            id: "88888888-8888-4888-8888-888888888888",
+            name: "Default",
+            isActive: true,
+          },
           service: {
             id: "55555555-5555-4555-8555-555555555555",
             name: "Service",
