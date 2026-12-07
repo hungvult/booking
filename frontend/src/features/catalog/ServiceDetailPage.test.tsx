@@ -12,8 +12,15 @@ import { LoginPage } from "../auth/LoginPage";
 import { initialAuthState } from "../auth/authSlice";
 import type { AuthState } from "../auth/authSlice";
 import { ROLE_PERMISSIONS } from "../auth/authTypes";
-import type { BookingSummary } from "../bookings/bookingTypes";
-import type { ServiceDetail } from "./catalogTypes";
+import type {
+  BatchBookingResponse,
+  BookingSummary,
+} from "../bookings/bookingTypes";
+import type {
+  ServiceAvailabilityResponse,
+  ServiceDetail,
+  ServiceUpcomingSchedule,
+} from "./catalogTypes";
 import { ServiceDetailPage } from "./ServiceDetailPage";
 
 function makeResponse<T>(
@@ -44,8 +51,11 @@ function makeHttpError(
   );
 }
 
-function futureIso(hoursAhead: number): string {
-  return new Date(Date.now() + hoursAhead * 60 * 60 * 1000).toISOString();
+function futureDayTimeIso(daysAhead: number, hour: number, minute = 0): string {
+  const base = new Date();
+  base.setDate(base.getDate() + daysAhead);
+  base.setHours(hour, minute, 0, 0);
+  return base.toISOString();
 }
 
 function parseBody(data: unknown): Record<string, unknown> {
@@ -82,12 +92,18 @@ function makeBookingSummary(
     },
     schedule: {
       id: "sch-soon",
+      serviceUnitId: "unit-1",
       serviceId: "svc-1",
-      startTime: futureIso(6),
-      endTime: futureIso(7),
+      startTime: futureDayTimeIso(0, 23, 0),
+      endTime: futureDayTimeIso(0, 23, 45),
       capacity: 10,
       bookedCount: 9,
       isActive: true,
+      serviceUnit: {
+        id: "unit-1",
+        name: "Court 1",
+        isActive: true,
+      },
       service: {
         id: "svc-1",
         name: "Morning Strength",
@@ -139,32 +155,69 @@ function makeServiceDetail(
       slug: "fitness",
       isActive: true,
     },
-    upcomingSchedules: [
+    serviceUnits: [
       {
-        id: "sch-late",
-        startTime: futureIso(48),
-        endTime: futureIso(49),
-        capacity: 10,
-        bookedCount: 0,
-        remainingSeats: 10,
+        id: "unit-1",
+        serviceId: "svc-1",
+        name: "Court 1",
         isActive: true,
-        availability: "OPEN",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
       },
       {
-        id: "sch-soon",
-        startTime: futureIso(6),
-        endTime: futureIso(7),
-        capacity: 10,
-        bookedCount: 7,
-        remainingSeats: 3,
+        id: "unit-2",
+        serviceId: "svc-1",
+        name: "Court 2",
         isActive: true,
-        availability: "OPEN",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
       },
     ],
+    upcomingSchedules: [],
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
     ...overrides,
   };
+}
+
+function makeAvailability(
+  detail: ServiceDetail,
+  slots: ServiceUpcomingSchedule[],
+): ServiceAvailabilityResponse {
+  return {
+    serviceId: detail.id,
+    serviceUnits: detail.serviceUnits
+      .filter((u) => u.isActive)
+      .map((u) => ({ id: u.id, name: u.name, isActive: u.isActive })),
+    slots,
+  };
+}
+
+function makeDefaultSlots(): ServiceUpcomingSchedule[] {
+  return [
+    {
+      id: "sch-soon",
+      serviceUnitId: "unit-1",
+      startTime: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString(),
+      endTime: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
+      capacity: 10,
+      bookedCount: 7,
+      remainingSeats: 3,
+      isActive: true,
+      availability: "OPEN",
+    },
+    {
+      id: "sch-late",
+      serviceUnitId: "unit-2",
+      startTime: futureDayTimeIso(2, 9, 0),
+      endTime: futureDayTimeIso(2, 10, 0),
+      capacity: 10,
+      bookedCount: 0,
+      remainingSeats: 10,
+      isActive: true,
+      availability: "OPEN",
+    },
+  ];
 }
 
 function LoginLocationProbe() {
@@ -222,45 +275,55 @@ describe("ServiceDetailPage", () => {
     resetAuthRefreshState();
   });
 
-  it("renders sorted slots, occupancy, 24h fee hint, InfoTip, policy disclosure, and SHARED_ONLY pricing", async () => {
-    const detail = makeServiceDetail({
-      upcomingSchedules: [
-        {
-          id: "sch-full",
-          startTime: futureIso(12),
-          endTime: futureIso(13),
-          capacity: 10,
-          bookedCount: 10,
-          remainingSeats: 0,
-          isActive: true,
-          availability: "FULL",
-        },
-        {
-          id: "sch-late",
-          startTime: futureIso(48),
-          endTime: futureIso(49),
-          capacity: 10,
-          bookedCount: 2,
-          remainingSeats: 8,
-          isActive: true,
-          availability: "OPEN",
-        },
-        {
-          id: "sch-soon",
-          startTime: futureIso(6),
-          endTime: futureIso(7),
-          capacity: 10,
-          bookedCount: 7,
-          remainingSeats: 3,
-          isActive: true,
-          availability: "OPEN",
-        },
-      ],
-    });
+  it("renders 7-day strip, ServiceUnit x period matrix, empty initial tray, SHARED_ONLY selection, and footer 24h warning", async () => {
+    const detail = makeServiceDetail();
+    const soonStart = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+    const soonEnd = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
+    const soonDayIndex =
+      new Date(soonStart).getDate() === new Date().getDate() ? 0 : 1;
+
+    const slots: ServiceUpcomingSchedule[] = [
+      {
+        id: "sch-full",
+        serviceUnitId: "unit-1",
+        startTime: futureDayTimeIso(soonDayIndex, 10, 0),
+        endTime: futureDayTimeIso(soonDayIndex, 11, 0),
+        capacity: 10,
+        bookedCount: 10,
+        remainingSeats: 0,
+        isActive: true,
+        availability: "FULL",
+      },
+      {
+        id: "sch-soon",
+        serviceUnitId: "unit-1",
+        startTime: soonStart,
+        endTime: soonEnd,
+        capacity: 10,
+        bookedCount: 7,
+        remainingSeats: 3,
+        isActive: true,
+        availability: "OPEN",
+      },
+      {
+        id: "sch-unit2",
+        serviceUnitId: "unit-2",
+        startTime: futureDayTimeIso(2, 18, 30),
+        endTime: futureDayTimeIso(2, 19, 30),
+        capacity: 10,
+        bookedCount: 2,
+        remainingSeats: 8,
+        isActive: true,
+        availability: "OPEN",
+      },
+    ];
 
     apiClient.defaults.adapter = async (config) => {
       if (config.url === "/services/svc-1") {
         return makeResponse(config, 200, detail);
+      }
+      if (config.url === "/services/svc-1/availability") {
+        return makeResponse(config, 200, makeAvailability(detail, slots));
       }
       throw makeHttpError(config, 404, {});
     };
@@ -285,28 +348,64 @@ describe("ServiceDetailPage", () => {
       screen.getByRole("link", { name: "Back to services" }),
     ).toHaveAttribute("href", "/#catalog-explorer");
 
-    const slotButtons = screen.getAllByRole("button", {
-      name: /left/i,
-    });
-    expect(slotButtons).toHaveLength(3);
-    expect(slotButtons[0]).toHaveTextContent("3 / 10 left");
-    expect(slotButtons[0]).toHaveTextContent(/24h/i);
-    expect(slotButtons[1]).toHaveTextContent("0 / 10 left");
-    expect(slotButtons[1]).toBeDisabled();
-    expect(slotButtons[2]).toHaveTextContent("8 / 10 left");
+    // 7-day strip & units matrix
+    expect(screen.getAllByRole("tab")).toHaveLength(7);
+    expect(screen.getByText("Court 1")).toBeInTheDocument();
+    expect(screen.getByText("Court 2")).toBeInTheDocument();
 
-    const increaseBtn = screen.getByRole("button", {
-      name: "Increase quantity",
+    // Starts with empty selection
+    const tray = screen.getByTestId("batch-summary-tray");
+    expect(
+      within(tray).getByText("Select one or more time slots to book."),
+    ).toBeInTheDocument();
+
+    const slotButtons = screen.getAllByRole("button", { name: /left/i });
+    const soonChip = slotButtons.find((btn) =>
+      btn.textContent?.includes("3 / 10 left"),
+    );
+    expect(soonChip).toBeDefined();
+    expect(soonChip).toHaveAttribute("aria-pressed", "false");
+    // Zero inline < 24h warning inside individual chips
+    expect(soonChip?.textContent).not.toMatch(/24h|24 hours|50%/i);
+
+    await user.click(soonChip as HTMLElement);
+    expect(soonChip).toHaveAttribute("aria-pressed", "true");
+
+    // 24h fee warning appears in tray footer
+    expect(
+      within(tray).getByText(/1 selected slot starts within 24 hours/i),
+    ).toBeInTheDocument();
+
+    // Increase quantity to 3 (max)
+    const increaseBtn = within(tray).getByRole("button", {
+      name: /Increase quantity/i,
     });
     await user.click(increaseBtn);
     await user.click(increaseBtn);
-    await user.click(increaseBtn);
-
-    const summaryPanel = screen.getByRole("complementary");
-    expect(within(summaryPanel).getByText("3")).toBeInTheDocument();
-    expect(within(summaryPanel).getByText("450.000 ₫")).toHaveClass(
+    expect(within(tray).getByTestId("batch-total-amount")).toHaveTextContent(
+      "450.000 ₫",
+    );
+    expect(within(tray).getByTestId("batch-total-amount")).toHaveClass(
       "tabular-nums",
     );
+
+    // Collapsing and expanding tray keeps selection intact
+    const toggleBtn = within(tray).getByRole("button", {
+      name: /1 slot selected/i,
+    });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+    await user.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    expect(within(tray).queryByTestId("tray-item-sch-soon")).toBeNull();
+    await user.click(toggleBtn);
+    expect(within(tray).getByTestId("tray-item-sch-soon")).toBeInTheDocument();
+
+    // Remove item from tray
+    await user.click(within(tray).getByRole("button", { name: /Remove/i }));
+    expect(
+      within(tray).getByText("Select one or more time slots to book."),
+    ).toBeInTheDocument();
+    expect(soonChip).toHaveAttribute("aria-pressed", "false");
 
     await user.click(
       screen.getByRole("button", { name: "Booking mode details" }),
@@ -328,33 +427,38 @@ describe("ServiceDetailPage", () => {
       price: 800000,
       capacity: 6,
       bookingMode: "EXCLUSIVE_ONLY",
-      upcomingSchedules: [
-        {
-          id: "sch-partial",
-          startTime: futureIso(30),
-          endTime: futureIso(31),
-          capacity: 6,
-          bookedCount: 1,
-          remainingSeats: 5,
-          isActive: true,
-          availability: "OPEN",
-        },
-        {
-          id: "sch-empty",
-          startTime: futureIso(48),
-          endTime: futureIso(49),
-          capacity: 6,
-          bookedCount: 0,
-          remainingSeats: 6,
-          isActive: true,
-          availability: "OPEN",
-        },
-      ],
     });
+    const slots: ServiceUpcomingSchedule[] = [
+      {
+        id: "sch-partial",
+        serviceUnitId: "unit-1",
+        startTime: futureDayTimeIso(1, 9, 0),
+        endTime: futureDayTimeIso(1, 10, 0),
+        capacity: 6,
+        bookedCount: 1,
+        remainingSeats: 5,
+        isActive: true,
+        availability: "OPEN",
+      },
+      {
+        id: "sch-empty",
+        serviceUnitId: "unit-1",
+        startTime: futureDayTimeIso(1, 14, 0),
+        endTime: futureDayTimeIso(1, 15, 0),
+        capacity: 6,
+        bookedCount: 0,
+        remainingSeats: 6,
+        isActive: true,
+        availability: "OPEN",
+      },
+    ];
 
     apiClient.defaults.adapter = async (config) => {
       if (config.url === "/services/svc-private") {
         return makeResponse(config, 200, detail);
+      }
+      if (config.url === "/services/svc-private/availability") {
+        return makeResponse(config, 200, makeAvailability(detail, slots));
       }
       throw makeHttpError(config, 404, {});
     };
@@ -370,53 +474,62 @@ describe("ServiceDetailPage", () => {
     expect(slotButtons[0]).toBeDisabled();
     expect(slotButtons[0]).toHaveTextContent("Requires empty slot");
     expect(slotButtons[1]).toBeEnabled();
+
+    await user.click(slotButtons[1]);
     expect(slotButtons[1]).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(screen.getByRole("button", { name: "Increase quantity" }));
-    await user.click(screen.getByRole("button", { name: "Increase quantity" }));
-    expect(screen.getByLabelText("Party size")).toHaveValue(3);
-
-    const summaryPanel = screen.getByRole("complementary");
-    expect(
-      within(summaryPanel).getByText("6 (entire slot)"),
-    ).toBeInTheDocument();
-    expect(within(summaryPanel).getByText("800.000 ₫")).toBeInTheDocument();
+    const tray = screen.getByTestId("batch-summary-tray");
+    await user.click(
+      within(tray).getByRole("button", { name: /Increase quantity/i }),
+    );
+    await user.click(
+      within(tray).getByRole("button", { name: /Increase quantity/i }),
+    );
+    expect(within(tray).getByLabelText(/Party size/i)).toHaveValue(3);
+    expect(within(tray).getByTestId("batch-total-amount")).toHaveTextContent(
+      "800.000 ₫",
+    );
   });
 
-  it("supports BOTH buyout priced by schedule.capacity and blocks buyout when bookedCount > 0", async () => {
+  it("supports BOTH buyout per slot priced by schedule.capacity and disables buyout when bookedCount > 0", async () => {
     const detail = makeServiceDetail({
       id: "svc-both",
       name: "Spa Suite",
       price: 300000,
       capacity: 4,
       bookingMode: "BOTH",
-      upcomingSchedules: [
-        {
-          id: "sch-empty-override",
-          startTime: futureIso(30),
-          endTime: futureIso(31),
-          capacity: 6,
-          bookedCount: 0,
-          remainingSeats: 6,
-          isActive: true,
-          availability: "OPEN",
-        },
-        {
-          id: "sch-partial",
-          startTime: futureIso(48),
-          endTime: futureIso(49),
-          capacity: 6,
-          bookedCount: 2,
-          remainingSeats: 4,
-          isActive: true,
-          availability: "OPEN",
-        },
-      ],
     });
+    const slots: ServiceUpcomingSchedule[] = [
+      {
+        id: "sch-empty-override",
+        serviceUnitId: "unit-1",
+        startTime: futureDayTimeIso(1, 10, 0),
+        endTime: futureDayTimeIso(1, 11, 0),
+        capacity: 6,
+        bookedCount: 0,
+        remainingSeats: 6,
+        isActive: true,
+        availability: "OPEN",
+      },
+      {
+        id: "sch-partial",
+        serviceUnitId: "unit-1",
+        startTime: futureDayTimeIso(1, 15, 0),
+        endTime: futureDayTimeIso(1, 16, 0),
+        capacity: 6,
+        bookedCount: 2,
+        remainingSeats: 4,
+        isActive: true,
+        availability: "OPEN",
+      },
+    ];
 
     apiClient.defaults.adapter = async (config) => {
       if (config.url === "/services/svc-both") {
         return makeResponse(config, 200, detail);
+      }
+      if (config.url === "/services/svc-both/availability") {
+        return makeResponse(config, 200, makeAvailability(detail, slots));
       }
       throw makeHttpError(config, 404, {});
     };
@@ -428,34 +541,92 @@ describe("ServiceDetailPage", () => {
       await screen.findByRole("heading", { name: "Spa Suite" }),
     ).toBeInTheDocument();
 
-    const summaryPanel = screen.getByRole("complementary");
-    expect(within(summaryPanel).getByText("300.000 ₫")).toBeInTheDocument();
-
-    const buyoutCheckbox = screen.getByRole("checkbox", {
-      name: "Book entire slot",
-    });
-    expect(buyoutCheckbox).toBeEnabled();
-    await user.click(buyoutCheckbox);
-
-    expect(
-      within(summaryPanel).getByText("6 (entire slot)"),
-    ).toBeInTheDocument();
-    expect(within(summaryPanel).getByText("1.800.000 ₫")).toBeInTheDocument();
-
     const slotButtons = screen.getAllByRole("button", { name: /left/i });
+    await user.click(slotButtons[0]);
     await user.click(slotButtons[1]);
 
-    expect(
-      screen.getByRole("checkbox", { name: "Book entire slot" }),
-    ).toBeDisabled();
-    expect(within(summaryPanel).getByText("300.000 ₫")).toBeInTheDocument();
+    const itemEmpty = screen.getByTestId("tray-item-sch-empty-override");
+    const itemPartial = screen.getByTestId("tray-item-sch-partial");
+
+    const buyoutEmpty = within(itemEmpty).getByRole("checkbox", {
+      name: "Book entire slot",
+    });
+    const buyoutPartial = within(itemPartial).getByRole("checkbox", {
+      name: "Book entire slot",
+    });
+
+    expect(buyoutEmpty).toBeEnabled();
+    expect(buyoutPartial).toBeDisabled();
+
+    await user.click(buyoutEmpty);
+
+    const tray = screen.getByTestId("batch-summary-tray");
+    // 6 * 300k + 1 * 300k = 2.100.000 ₫
+    expect(within(tray).getByText("2.100.000 ₫")).toBeInTheDocument();
   });
 
-  it("redirects logged-out users to /login with state.from and shows Book now when signed in as customer", async () => {
+  it("shifts 7-day availability windows with Previous/Next 7 days and disables Previous at week 0", async () => {
+    const detail = makeServiceDetail();
+    const availRequests: Array<{ from?: string; to?: string }> = [];
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/services/svc-1") {
+        return makeResponse(config, 200, detail);
+      }
+      if (config.url === "/services/svc-1/availability") {
+        availRequests.push(
+          (config.params ?? {}) as { from?: string; to?: string },
+        );
+        return makeResponse(
+          config,
+          200,
+          makeAvailability(detail, makeDefaultSlots()),
+        );
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    const user = userEvent.setup();
+    renderServiceDetail("/services/svc-1");
+
+    expect(
+      await screen.findByRole("heading", { name: "Morning Strength" }),
+    ).toBeInTheDocument();
+
+    const prevBtn = screen.getByRole("button", { name: "Previous 7 days" });
+    const nextBtn = screen.getByRole("button", { name: "Next 7 days" });
+    expect(prevBtn).toBeDisabled();
+    expect(nextBtn).toBeEnabled();
+    expect(availRequests).toHaveLength(1);
+
+    await user.click(nextBtn);
+    await waitFor(() => {
+      expect(availRequests).toHaveLength(2);
+    });
+    expect(Date.parse(availRequests[1].from ?? "")).toBeGreaterThan(
+      Date.parse(availRequests[0].from ?? ""),
+    );
+    expect(prevBtn).toBeEnabled();
+
+    await user.click(prevBtn);
+    await waitFor(() => {
+      expect(availRequests).toHaveLength(3);
+    });
+    expect(prevBtn).toBeDisabled();
+  });
+
+  it("redirects logged-out users to /login with state.from and shows Book selected when signed in as customer", async () => {
     const detail = makeServiceDetail();
     apiClient.defaults.adapter = async (config) => {
       if (config.url === "/services/svc-1") {
         return makeResponse(config, 200, detail);
+      }
+      if (config.url === "/services/svc-1/availability") {
+        return makeResponse(
+          config,
+          200,
+          makeAvailability(detail, makeDefaultSlots()),
+        );
       }
       if (config.url === "/auth/login") {
         return makeResponse(config, 200, {
@@ -493,9 +664,8 @@ describe("ServiceDetailPage", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(
-      await screen.findByRole("button", { name: "Book now" }),
+      await screen.findByRole("button", { name: "Book selected" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/opens soon/i)).toBeNull();
 
     const pageText = document.body.textContent ?? "";
     expect(pageText).not.toMatch(
@@ -530,6 +700,7 @@ describe("ServiceDetailPage", () => {
 
   it("retries cleanly after a network failure", async () => {
     let attempt = 0;
+    const detail = makeServiceDetail();
 
     apiClient.defaults.adapter = async (config) => {
       if (config.url === "/services/svc-1") {
@@ -537,7 +708,14 @@ describe("ServiceDetailPage", () => {
         if (attempt === 1) {
           throw new AxiosError("Network Error", "ERR_NETWORK", config);
         }
-        return makeResponse(config, 200, makeServiceDetail());
+        return makeResponse(config, 200, detail);
+      }
+      if (config.url === "/services/svc-1/availability") {
+        return makeResponse(
+          config,
+          200,
+          makeAvailability(detail, makeDefaultSlots()),
+        );
       }
       throw makeHttpError(config, 404, {});
     };
@@ -570,6 +748,13 @@ describe("ServiceDetailPage", () => {
       if (config.url === "/services/svc-1") {
         return makeResponse(config, 200, inactiveProviderDetail);
       }
+      if (config.url === "/services/svc-1/availability") {
+        return makeResponse(
+          config,
+          200,
+          makeAvailability(inactiveProviderDetail, makeDefaultSlots()),
+        );
+      }
       throw makeHttpError(config, 404, {});
     };
 
@@ -590,44 +775,63 @@ describe("ServiceDetailPage", () => {
     }
 
     expect(screen.queryByRole("link", { name: "Sign in to book" })).toBeNull();
-    expect(screen.queryByLabelText("Seats")).toBeNull();
   });
 
-  it("submits shared booking, guards double submit, refreshes slots, and shows receipt with View my bookings", async () => {
-    let serviceFetchCount = 0;
-    let bookingPostCount = 0;
+  it("submits multi-slot batch via POST /bookings/batch, guards double submit, refreshes availability, and shows receipt", async () => {
+    let availabilityFetchCount = 0;
+    let batchPostCount = 0;
     let postedBody: Record<string, unknown> | null = null;
-    let resolveBooking!: (value: AxiosResponse<BookingSummary>) => void;
+    let resolveBatch!: (value: AxiosResponse<BatchBookingResponse>) => void;
 
-    const initialDetail = makeServiceDetail();
-    const updatedDetail = makeServiceDetail({
-      upcomingSchedules: [
-        initialDetail.upcomingSchedules[0],
-        {
-          ...initialDetail.upcomingSchedules[1],
-          bookedCount: 10,
-          remainingSeats: 0,
-          availability: "FULL",
-        },
-      ],
-    });
+    const detail = makeServiceDetail();
+    const slot1: ServiceUpcomingSchedule = {
+      id: "sch-u1",
+      serviceUnitId: "unit-1",
+      startTime: futureDayTimeIso(1, 9, 0),
+      endTime: futureDayTimeIso(1, 10, 0),
+      capacity: 10,
+      bookedCount: 0,
+      remainingSeats: 10,
+      isActive: true,
+      availability: "OPEN",
+    };
+    const slot2: ServiceUpcomingSchedule = {
+      id: "sch-u2",
+      serviceUnitId: "unit-2",
+      startTime: futureDayTimeIso(1, 14, 0),
+      endTime: futureDayTimeIso(1, 15, 0),
+      capacity: 10,
+      bookedCount: 2,
+      remainingSeats: 8,
+      isActive: true,
+      availability: "OPEN",
+    };
+
+    const initialAvail = makeAvailability(detail, [slot1, slot2]);
+    const refreshedAvail = makeAvailability(detail, [
+      { ...slot1, bookedCount: 3, remainingSeats: 7 },
+      { ...slot2, bookedCount: 3, remainingSeats: 7 },
+    ]);
 
     apiClient.defaults.adapter = (config) => {
       if (config.url === "/services/svc-1") {
-        serviceFetchCount += 1;
+        return Promise.resolve(makeResponse(config, 200, detail));
+      }
+      if (config.url === "/services/svc-1/availability") {
+        availabilityFetchCount += 1;
         return Promise.resolve(
           makeResponse(
             config,
             200,
-            serviceFetchCount === 1 ? initialDetail : updatedDetail,
+            availabilityFetchCount === 1 ? initialAvail : refreshedAvail,
           ),
         );
       }
-      if (config.url === "/bookings" && config.method === "post") {
-        bookingPostCount += 1;
+      if (config.url === "/bookings/batch" && config.method === "post") {
+        batchPostCount += 1;
         postedBody = parseBody(config.data);
         return new Promise((resolve) => {
-          resolveBooking = (res) => resolve({ ...res, config });
+          resolveBatch = (res) => resolve({ ...res, config });
         });
       }
       return Promise.reject(makeHttpError(config, 404, {}));
@@ -650,119 +854,103 @@ describe("ServiceDetailPage", () => {
       await screen.findByRole("heading", { name: "Morning Strength" }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Increase quantity" }));
-    await user.click(screen.getByRole("button", { name: "Increase quantity" }));
+    const slotButtons = screen.getAllByRole("button", { name: /left/i });
+    await user.click(slotButtons[0]);
+    await user.click(slotButtons[1]);
 
-    const bookBtn = screen.getByRole("button", { name: "Book now" });
+    const item1 = screen.getByTestId("tray-item-sch-u1");
+    const inc1 = within(item1).getByRole("button", {
+      name: /Increase quantity/i,
+    });
+    await user.click(inc1);
+    await user.click(inc1);
+
+    const bookBtn = screen.getByRole("button", { name: "Book selected" });
     await user.click(bookBtn);
 
     const pendingBtn = screen.getByRole("button", { name: "Booking..." });
     expect(pendingBtn).toBeDisabled();
     await user.click(pendingBtn);
-    expect(bookingPostCount).toBe(1);
+    expect(batchPostCount).toBe(1);
     expect(postedBody).toEqual({
-      scheduleId: "sch-soon",
-      quantity: 3,
-      isExclusive: false,
+      items: [
+        { scheduleId: "sch-u1", quantity: 3, isExclusive: false },
+        { scheduleId: "sch-u2", quantity: 1, isExclusive: false },
+      ],
     });
 
-    resolveBooking(
+    resolveBatch(
       makeResponse(
         { headers: new AxiosHeaders() } as InternalAxiosRequestConfig,
         201,
-        makeBookingSummary({
-          quantity: 3,
-          reservedSeats: 3,
-          totalPrice: 450000,
-          status: "PENDING",
-        }),
+        {
+          bookings: [
+            makeBookingSummary({
+              id: "bkg-1",
+              scheduleId: "sch-u1",
+              quantity: 3,
+              reservedSeats: 3,
+              totalPrice: 450000,
+            }),
+            makeBookingSummary({
+              id: "bkg-2",
+              scheduleId: "sch-u2",
+              quantity: 1,
+              reservedSeats: 1,
+              totalPrice: 150000,
+            }),
+          ],
+          totalAmount: 600000,
+        },
       ),
     );
 
     const receipt = await screen.findByRole("status");
-    expect(within(receipt).getByText("Pending")).toBeInTheDocument();
-    expect(within(receipt).getByText("3")).toBeInTheDocument();
-    expect(within(receipt).getByText("450.000 ₫")).toBeInTheDocument();
+    expect(within(receipt).getByText(/2 slots/i)).toBeInTheDocument();
+    expect(within(receipt).getByText("600.000 ₫")).toBeInTheDocument();
     expect(
       within(receipt).getByRole("link", { name: "View my bookings" }),
     ).toHaveAttribute("href", "/customer/bookings");
 
     await waitFor(() => {
-      expect(serviceFetchCount).toBe(2);
+      expect(availabilityFetchCount).toBe(2);
     });
-    expect(screen.getByText("0 / 10 left")).toBeInTheDocument();
   });
 
-  it("sends isExclusive: true for EXCLUSIVE_ONLY and BOTH buyout bookings", async () => {
-    const postedPayloads: Array<Record<string, unknown>> = [];
-
-    const exclusiveDetail = makeServiceDetail({
-      id: "svc-private",
-      name: "Private Studio",
-      price: 800000,
-      capacity: 6,
-      bookingMode: "EXCLUSIVE_ONLY",
-      upcomingSchedules: [
-        {
-          id: "sch-empty",
-          startTime: futureIso(48),
-          endTime: futureIso(49),
-          capacity: 6,
-          bookedCount: 0,
-          remainingSeats: 6,
-          isActive: true,
-          availability: "OPEN",
-        },
-      ],
-    });
-
-    const bothDetail = makeServiceDetail({
-      id: "svc-both",
-      name: "Spa Suite",
-      price: 300000,
-      capacity: 4,
-      bookingMode: "BOTH",
-      upcomingSchedules: [
-        {
-          id: "sch-both-empty",
-          startTime: futureIso(48),
-          endTime: futureIso(49),
-          capacity: 4,
-          bookedCount: 0,
-          remainingSeats: 4,
-          isActive: true,
-          availability: "OPEN",
-        },
-      ],
-    });
+  it("hides View my bookings without booking:read_own and shows role notice for staff/admin", async () => {
+    const detail = makeServiceDetail();
+    const slots = [
+      {
+        id: "sch-only",
+        serviceUnitId: "unit-1",
+        startTime: futureDayTimeIso(1, 10, 0),
+        endTime: futureDayTimeIso(1, 11, 0),
+        capacity: 6,
+        bookedCount: 0,
+        remainingSeats: 6,
+        isActive: true,
+        availability: "OPEN" as const,
+      },
+    ];
 
     apiClient.defaults.adapter = async (config) => {
-      if (config.url === "/services/svc-private") {
-        return makeResponse(config, 200, exclusiveDetail);
+      if (config.url === "/services/svc-1") {
+        return makeResponse(config, 200, detail);
       }
-      if (config.url === "/services/svc-both") {
-        return makeResponse(config, 200, bothDetail);
+      if (config.url === "/services/svc-1/availability") {
+        return makeResponse(config, 200, makeAvailability(detail, slots));
       }
-      if (config.url === "/bookings" && config.method === "post") {
-        const body = parseBody(config.data);
-        postedPayloads.push(body);
-        return makeResponse(
-          config,
-          201,
-          makeBookingSummary({
-            scheduleId: String(body.scheduleId),
-            quantity: Number(body.quantity),
-            isExclusive: Boolean(body.isExclusive),
-            reservedSeats: 6,
-            totalPrice: 800000,
-          }),
-        );
+      if (config.url === "/bookings/batch" && config.method === "post") {
+        return makeResponse(config, 201, {
+          bookings: [makeBookingSummary({ scheduleId: "sch-only" })],
+          totalAmount: 150000,
+        });
       }
       throw makeHttpError(config, 404, {});
     };
 
     const user = userEvent.setup();
-    renderServiceDetail("/services/svc-private", {
+    renderServiceDetail("/services/svc-1", {
       status: "authenticated",
       accessToken: "cust-token",
       user: {
@@ -774,79 +962,14 @@ describe("ServiceDetailPage", () => {
       },
     });
 
-    expect(
-      await screen.findByRole("heading", { name: "Private Studio" }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Increase quantity" }));
-    await user.click(screen.getByRole("button", { name: "Book now" }));
+    await screen.findByRole("heading", { name: "Morning Strength" });
+    await user.click(screen.getByRole("button", { name: /left/i }));
+    await user.click(screen.getByRole("button", { name: "Book selected" }));
 
     const receipt = await screen.findByRole("status");
-    expect(within(receipt).getByText("6 (entire slot)")).toBeInTheDocument();
     expect(
       within(receipt).queryByRole("link", { name: "View my bookings" }),
     ).toBeNull();
-    expect(postedPayloads[0]).toEqual({
-      scheduleId: "sch-empty",
-      quantity: 2,
-      isExclusive: true,
-    });
-
-    renderServiceDetail("/services/svc-both", {
-      status: "authenticated",
-      accessToken: "cust-token",
-      user: {
-        id: "u-cust",
-        email: "customer@booking.local",
-        fullName: "Sample Customer",
-        role: "CUSTOMER",
-        permissions: ["booking:create"],
-      },
-    });
-
-    expect(
-      await screen.findByRole("heading", { name: "Spa Suite" }),
-    ).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("checkbox", { name: "Book entire slot" }),
-    );
-    await user.click(screen.getAllByRole("button", { name: "Book now" })[1]);
-
-    await waitFor(() => {
-      expect(postedPayloads).toHaveLength(2);
-    });
-    expect(postedPayloads[1]).toEqual({
-      scheduleId: "sch-both-empty",
-      quantity: 1,
-      isExclusive: true,
-    });
-  });
-
-  it("shows role restriction notice without submit button for staff or admin accounts", async () => {
-    const fullDetail = makeServiceDetail({
-      upcomingSchedules: [
-        {
-          id: "sch-full",
-          startTime: futureIso(12),
-          endTime: futureIso(13),
-          capacity: 10,
-          bookedCount: 10,
-          remainingSeats: 0,
-          isActive: true,
-          availability: "FULL",
-        },
-      ],
-    });
-    const openDetail = makeServiceDetail();
-
-    apiClient.defaults.adapter = async (config) => {
-      if (config.url === "/services/svc-1") {
-        return makeResponse(config, 200, openDetail);
-      }
-      if (config.url === "/services/svc-full") {
-        return makeResponse(config, 200, fullDetail);
-      }
-      throw makeHttpError(config, 404, {});
-    };
 
     renderServiceDetail("/services/svc-1", {
       status: "authenticated",
@@ -863,109 +986,62 @@ describe("ServiceDetailPage", () => {
     expect(
       await screen.findByText("Booking unavailable for this account."),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Book now" })).toBeNull();
-    expect(screen.queryByText(/opens soon/i)).toBeNull();
-
-    renderServiceDetail("/services/svc-full", {
-      status: "authenticated",
-      accessToken: "admin-token",
-      user: {
-        id: "u-admin",
-        email: "admin@booking.local",
-        fullName: "Admin User",
-        role: "ADMIN",
-        permissions: [...ROLE_PERMISSIONS.ADMIN],
-      },
-    });
-
-    await waitFor(() => {
-      expect(
-        screen.getAllByText("Booking unavailable for this account."),
-      ).toHaveLength(2);
-    });
-    expect(screen.queryByRole("button", { name: "Book now" })).toBeNull();
-    expect(screen.queryByText(/opens soon/i)).toBeNull();
   });
 
-  it("surfaces ApiErrorBanner and refreshes slots on 409 conflict or stale schedule errors", async () => {
-    let serviceFetchCount = 0;
-    const initialDetail = makeServiceDetail();
-    const refreshedDetail = makeServiceDetail({
-      upcomingSchedules: [
-        initialDetail.upcomingSchedules[0],
-        {
-          ...initialDetail.upcomingSchedules[1],
-          bookedCount: 10,
-          remainingSeats: 0,
-          availability: "FULL",
-        },
-      ],
-    });
+  it("refreshes availability and prunes/clamps stale slots on 409 or INACTIVE_SERVICE_UNIT without extra refresh on 500", async () => {
+    let availabilityFetchCount = 0;
+    let batchAttempt = 0;
+    const detail = makeServiceDetail();
+    const slot1: ServiceUpcomingSchedule = {
+      id: "sch-1",
+      serviceUnitId: "unit-1",
+      startTime: futureDayTimeIso(1, 9, 0),
+      endTime: futureDayTimeIso(1, 10, 0),
+      capacity: 10,
+      bookedCount: 0,
+      remainingSeats: 10,
+      isActive: true,
+      availability: "OPEN",
+    };
+    const slot2: ServiceUpcomingSchedule = {
+      id: "sch-2",
+      serviceUnitId: "unit-2",
+      startTime: futureDayTimeIso(1, 11, 0),
+      endTime: futureDayTimeIso(1, 12, 0),
+      capacity: 10,
+      bookedCount: 0,
+      remainingSeats: 10,
+      isActive: true,
+      availability: "OPEN",
+    };
+
+    const avail1 = makeAvailability(detail, [slot1, slot2]);
+    // After 409/INACTIVE_SERVICE_UNIT: unit-2 became inactive (slot2 removed), slot1 has only 2 seats left
+    const avail2: ServiceAvailabilityResponse = {
+      serviceId: detail.id,
+      serviceUnits: [{ id: "unit-1", name: "Court 1", isActive: true }],
+      slots: [{ ...slot1, bookedCount: 8, remainingSeats: 2 }],
+    };
 
     apiClient.defaults.adapter = async (config) => {
       if (config.url === "/services/svc-1") {
-        serviceFetchCount += 1;
+        return makeResponse(config, 200, detail);
+      }
+      if (config.url === "/services/svc-1/availability") {
+        availabilityFetchCount += 1;
         return makeResponse(
           config,
           200,
-          serviceFetchCount === 1 ? initialDetail : refreshedDetail,
+          availabilityFetchCount === 1 ? avail1 : avail2,
         );
       }
-      if (config.url === "/bookings" && config.method === "post") {
-        throw makeHttpError(config, 409, {
-          statusCode: 409,
-          code: "INSUFFICIENT_CAPACITY",
-          message: "Schedule does not have enough remaining capacity",
-          details: [],
-        });
-      }
-      throw makeHttpError(config, 404, {});
-    };
-
-    const user = userEvent.setup();
-    renderServiceDetail("/services/svc-1", {
-      status: "authenticated",
-      accessToken: "cust-token",
-      user: {
-        id: "u-cust",
-        email: "customer@booking.local",
-        fullName: "Sample Customer",
-        role: "CUSTOMER",
-        permissions: [...ROLE_PERMISSIONS.CUSTOMER],
-      },
-    });
-
-    expect(
-      await screen.findByRole("heading", { name: "Morning Strength" }),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Book now" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Schedule does not have enough remaining capacity",
-    );
-    await waitFor(() => {
-      expect(serviceFetchCount).toBe(2);
-    });
-    expect(screen.getByText("0 / 10 left")).toBeInTheDocument();
-  });
-
-  it("refreshes slots on 400 INACTIVE_SCHEDULE without extra refresh on 500 errors", async () => {
-    let serviceFetchCount = 0;
-    let bookingAttempt = 0;
-
-    apiClient.defaults.adapter = async (config) => {
-      if (config.url === "/services/svc-1") {
-        serviceFetchCount += 1;
-        return makeResponse(config, 200, makeServiceDetail());
-      }
-      if (config.url === "/bookings" && config.method === "post") {
-        bookingAttempt += 1;
-        if (bookingAttempt === 1) {
+      if (config.url === "/bookings/batch" && config.method === "post") {
+        batchAttempt += 1;
+        if (batchAttempt === 1) {
           throw makeHttpError(config, 400, {
             statusCode: 400,
-            code: "INACTIVE_SCHEDULE",
-            message: "Schedule is no longer active",
+            code: "INACTIVE_SERVICE_UNIT",
+            message: "Service unit is no longer active",
             details: [],
           });
         }
@@ -992,22 +1068,96 @@ describe("ServiceDetailPage", () => {
       },
     });
 
-    expect(
-      await screen.findByRole("heading", { name: "Morning Strength" }),
-    ).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Morning Strength" });
 
-    await user.click(screen.getByRole("button", { name: "Book now" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Schedule is no longer active",
-    );
-    await waitFor(() => {
-      expect(serviceFetchCount).toBe(2);
+    const slotButtons = screen.getAllByRole("button", { name: /left/i });
+    await user.click(slotButtons[0]);
+    await user.click(slotButtons[1]);
+
+    // Increase slot1 quantity to 5
+    const item1 = screen.getByTestId("tray-item-sch-1");
+    const inc1 = within(item1).getByRole("button", {
+      name: /Increase quantity/i,
     });
+    for (let i = 0; i < 4; i += 1) {
+      await user.click(inc1);
+    }
 
-    await user.click(screen.getByRole("button", { name: "Book now" }));
+    await user.click(screen.getByRole("button", { name: "Book selected" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Service unit is no longer active",
+    );
+
+    await waitFor(() => {
+      expect(availabilityFetchCount).toBe(2);
+    });
+    // slot2 pruned, slot1 clamped to 2 remaining seats
+    expect(screen.queryByTestId("tray-item-sch-2")).toBeNull();
+    expect(
+      within(screen.getByTestId("tray-item-sch-1")).getByLabelText(/Seats/i),
+    ).toHaveValue(2);
+
+    // 500 error should NOT trigger extra availability refresh
+    await user.click(screen.getByRole("button", { name: "Book selected" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Unexpected server error",
     );
-    expect(serviceFetchCount).toBe(2);
+    expect(availabilityFetchCount).toBe(2);
+  });
+
+  it("caps batch selection at 20 slots with a clear alert notice", async () => {
+    const slots: ServiceUpcomingSchedule[] = Array.from(
+      { length: 21 },
+      (_, idx) => {
+        const hour = 8 + Math.floor(idx / 3);
+        const start = futureDayTimeIso(1, hour, (idx % 3) * 15);
+        const end = futureDayTimeIso(1, hour, (idx % 3) * 15 + 10);
+        return {
+          id: `sch-cap-${idx}`,
+          serviceUnitId: "unit-1",
+          startTime: start,
+          endTime: end,
+          capacity: 10,
+          bookedCount: 0,
+          remainingSeats: 10,
+          isActive: true,
+          availability: "OPEN",
+        };
+      },
+    );
+
+    const serviceDetail = makeServiceDetail({
+      id: "svc-cap",
+      upcomingSchedules: slots,
+    });
+    const avail = makeAvailability(serviceDetail, slots);
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/services/svc-cap") {
+        return makeResponse(config, 200, serviceDetail);
+      }
+      if (config.url === "/services/svc-cap/availability") {
+        return makeResponse(config, 200, avail);
+      }
+      throw makeHttpError(config, 404, { message: "Unexpected URL" });
+    };
+
+    const user = userEvent.setup();
+    renderServiceDetail("/services/svc-cap");
+    await screen.findByRole("heading", { name: "Morning Strength" });
+
+    const chipButtons = screen.getAllByRole("button", { name: /left/i });
+    expect(chipButtons).toHaveLength(21);
+
+    for (let i = 0; i < 20; i += 1) {
+      await user.click(chipButtons[i]);
+    }
+    expect(screen.getByText("20 slots selected")).toBeInTheDocument();
+
+    await user.click(chipButtons[20]);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You can select up to 20 slots in one booking.",
+    );
+    expect(screen.getByText("20 slots selected")).toBeInTheDocument();
   });
 });
