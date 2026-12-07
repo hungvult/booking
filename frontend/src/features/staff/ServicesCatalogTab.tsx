@@ -1,5 +1,5 @@
 import { Lock, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { extractApiError } from "../../api/errors";
 import type { ApiErrorInfo } from "../../api/errors";
@@ -10,12 +10,15 @@ import { StatusBadge } from "../../components/StatusBadge";
 import { formatBookingModeLabel, formatVnd } from "../../utils/formatters";
 import {
   createService,
+  createServiceUnit,
   listManageCategories,
   listManageProviders,
   listManageServices,
   listPublicProviders,
   updateService,
   updateServiceStatus,
+  updateServiceUnit,
+  updateServiceUnitStatus,
 } from "../catalog/catalogApi";
 import { BOOKING_MODES } from "../catalog/catalogTypes";
 import type {
@@ -24,6 +27,7 @@ import type {
   PaginationMeta,
   Provider,
   ServiceSummary,
+  ServiceUnit,
 } from "../catalog/catalogTypes";
 import {
   createEmptyMeta,
@@ -32,6 +36,7 @@ import {
   MAX_SERVICE_DURATION_MINUTES,
   MAX_SERVICE_NAME_LENGTH,
   MAX_SERVICE_PRICE_VND,
+  MAX_SERVICE_UNIT_NAME_LENGTH,
   parseActiveStatusFilter,
   STAFF_PAGE_SIZE,
 } from "./catalogFormUtils";
@@ -441,6 +446,231 @@ function ServiceEditorForm({
   );
 }
 
+interface ServiceUnitsPanelProps {
+  service: ServiceSummary;
+  onRefresh: (message: string) => void;
+}
+
+function ServiceUnitsPanel({ service, onRefresh }: ServiceUnitsPanelProps) {
+  const [newUnitName, setNewUnitName] = useState("");
+  const [renamingUnitId, setRenamingUnitId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [isAdding, setIsAdding] = useState(false);
+  const [busyUnitId, setBusyUnitId] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<ApiErrorInfo | null>(null);
+
+  const validateUnitName = (rawName: string): string | null => {
+    const trimmed = rawName.trim();
+    if (!trimmed) {
+      return "Unit name is required.";
+    }
+    if (trimmed.length > MAX_SERVICE_UNIT_NAME_LENGTH) {
+      return `Unit name must be ${MAX_SERVICE_UNIT_NAME_LENGTH} characters or less.`;
+    }
+    return null;
+  };
+
+  const handleAddUnit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setValidationError(null);
+    setApiError(null);
+
+    const err = validateUnitName(newUnitName);
+    if (err) {
+      setValidationError(err);
+      return;
+    }
+
+    setIsAdding(true);
+    try {
+      await createServiceUnit(service.id, { name: newUnitName.trim() });
+      setNewUnitName("");
+      onRefresh("Unit created.");
+    } catch (error: unknown) {
+      setApiError(extractApiError(error));
+    } finally {
+      setIsAdding(false);
+    }
+  };
+
+  const handleSaveRename = async (unit: ServiceUnit) => {
+    setValidationError(null);
+    setApiError(null);
+
+    const err = validateUnitName(renameDraft);
+    if (err) {
+      setValidationError(err);
+      return;
+    }
+
+    setBusyUnitId(unit.id);
+    try {
+      await updateServiceUnit(service.id, unit.id, {
+        name: renameDraft.trim(),
+      });
+      setRenamingUnitId(null);
+      setRenameDraft("");
+      onRefresh("Unit renamed.");
+    } catch (error: unknown) {
+      setApiError(extractApiError(error));
+    } finally {
+      setBusyUnitId(null);
+    }
+  };
+
+  const handleToggleUnitStatus = async (unit: ServiceUnit) => {
+    setValidationError(null);
+    setApiError(null);
+    setBusyUnitId(unit.id);
+    try {
+      await updateServiceUnitStatus(service.id, unit.id, {
+        isActive: !unit.isActive,
+      });
+      onRefresh(unit.isActive ? "Unit deactivated." : "Unit activated.");
+    } catch (error: unknown) {
+      setApiError(extractApiError(error));
+    } finally {
+      setBusyUnitId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded-[6px] border border-[var(--border-rule)] bg-[var(--bg-ground)] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
+          Units for {service.name}
+        </p>
+        <span className="tabular-nums text-[12px] text-[var(--ink-muted)]">
+          {service.serviceUnits.length}{" "}
+          {service.serviceUnits.length === 1 ? "unit" : "units"}
+        </span>
+      </div>
+
+      {validationError && (
+        <div
+          role="alert"
+          className="rounded-[4px] border border-[var(--brick-border)] bg-[var(--brick-soft)] px-3 py-2 text-[13px] font-medium text-[var(--brick)]"
+        >
+          {validationError}
+        </div>
+      )}
+
+      {apiError && <ApiErrorBanner error={apiError} />}
+
+      <form
+        noValidate
+        onSubmit={(event) => void handleAddUnit(event)}
+        className="flex flex-wrap items-center gap-2"
+      >
+        <input
+          type="text"
+          aria-label={`New unit name for ${service.name}`}
+          maxLength={MAX_SERVICE_UNIT_NAME_LENGTH}
+          placeholder="New unit name (for example, Court 1)"
+          value={newUnitName}
+          onChange={(event) => setNewUnitName(event.target.value)}
+          className="min-h-[36px] min-w-[220px] flex-1 rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--ink-primary)]"
+        />
+        <button
+          type="submit"
+          disabled={isAdding}
+          className="inline-flex min-h-[36px] items-center rounded-[4px] bg-[var(--accent)] px-3.5 text-[13px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+        >
+          {isAdding ? "Adding..." : "Add unit"}
+        </button>
+      </form>
+
+      {service.serviceUnits.length === 0 ? (
+        <p className="text-[13px] text-[var(--ink-muted)]">No units yet.</p>
+      ) : (
+        <ul className="divide-y divide-[var(--border-rule)] rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)]">
+          {service.serviceUnits.map((unit) => {
+            const isRenaming = renamingUnitId === unit.id;
+            const isBusy = busyUnitId === unit.id;
+
+            return (
+              <li
+                key={unit.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+              >
+                {isRenaming ? (
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      aria-label={`Rename unit ${unit.name}`}
+                      maxLength={MAX_SERVICE_UNIT_NAME_LENGTH}
+                      value={renameDraft}
+                      onChange={(event) => setRenameDraft(event.target.value)}
+                      className="min-h-[34px] min-w-[180px] flex-1 rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--ink-primary)]"
+                    />
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSaveRename(unit)}
+                      className="inline-flex min-h-[34px] items-center rounded-[4px] bg-[var(--accent)] px-3 text-[13px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setRenamingUnitId(null);
+                        setRenameDraft("");
+                        setValidationError(null);
+                      }}
+                      className="inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[13px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-medium text-[var(--ink-primary)]">
+                        {unit.name}
+                      </span>
+                      <StatusBadge
+                        status={unit.isActive ? "ACTIVE" : "INACTIVE"}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label={`Rename ${unit.name}`}
+                        onClick={() => {
+                          setValidationError(null);
+                          setApiError(null);
+                          setRenamingUnitId(unit.id);
+                          setRenameDraft(unit.name);
+                        }}
+                        className="inline-flex min-h-[32px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      >
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label={`${unit.isActive ? "Deactivate" : "Activate"} ${unit.name}`}
+                        onClick={() => void handleToggleUnitStatus(unit)}
+                        className="inline-flex min-h-[32px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      >
+                        {unit.isActive ? "Deactivate" : "Activate"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 interface ServicesFetchState {
   key: string;
   items: ServiceSummary[];
@@ -478,6 +708,9 @@ export function ServicesCatalogTab({
   const [providers, setProviders] = useState<Provider[]>([]);
   const [fetchState, setFetchState] = useState<ServicesFetchState | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [expandedUnitIds, setExpandedUnitIds] = useState<
+    Record<string, boolean>
+  >({});
   const [actionError, setActionError] = useState<ApiErrorInfo | null>(null);
 
   useEffect(() => {
@@ -803,78 +1036,112 @@ export function ServicesCatalogTab({
                   </td>
                 </tr>
               ) : (
-                services.map((service) => (
-                  <tr
-                    key={service.id}
-                    data-testid={`catalog-service-row-${service.id}`}
-                    className="align-top hover:bg-[var(--bg-subtle)]/50"
-                  >
-                    <td className="px-4 py-3.5">
-                      <p className="font-medium text-[var(--ink-primary)]">
-                        {service.name}
-                      </p>
-                      {service.description && (
-                        <p className="mt-0.5 max-w-[30ch] text-[12px] text-[var(--ink-muted)]">
-                          {service.description}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
-                      {service.category.name}
-                    </td>
-                    <td className="px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
-                      {service.provider.name}
-                    </td>
-                    <td className="tabular-nums px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
-                      {service.durationMinutes} min
-                    </td>
-                    <td className="tabular-nums px-4 py-3.5 font-semibold text-[var(--ink-primary)]">
-                      {formatVnd(service.price)}
-                    </td>
-                    <td className="tabular-nums px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
-                      {service.capacity} seats
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <StatusBadge status={service.bookingMode} />
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <StatusBadge
-                        status={service.isActive ? "ACTIVE" : "INACTIVE"}
-                      />
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          aria-label={`Edit ${service.name}`}
-                          onClick={() => onOpenEdit(service.id)}
-                          className="inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[13px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
-                        >
-                          Edit
-                        </button>
+                services.map((service) => {
+                  const isUnitsExpanded = Boolean(expandedUnitIds[service.id]);
+                  return (
+                    <Fragment key={service.id}>
+                      <tr
+                        data-testid={`catalog-service-row-${service.id}`}
+                        className="align-top hover:bg-[var(--bg-subtle)]/50"
+                      >
+                        <td className="px-4 py-3.5">
+                          <p className="font-medium text-[var(--ink-primary)]">
+                            {service.name}
+                          </p>
+                          {service.description && (
+                            <p className="mt-0.5 max-w-[30ch] text-[12px] text-[var(--ink-muted)]">
+                              {service.description}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
+                          {service.category.name}
+                        </td>
+                        <td className="px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
+                          {service.provider.name}
+                        </td>
+                        <td className="tabular-nums px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
+                          {service.durationMinutes} min
+                        </td>
+                        <td className="tabular-nums px-4 py-3.5 font-semibold text-[var(--ink-primary)]">
+                          {formatVnd(service.price)}
+                        </td>
+                        <td className="tabular-nums px-4 py-3.5 text-[13px] text-[var(--ink-primary)]">
+                          {service.capacity} seats
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <StatusBadge status={service.bookingMode} />
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <StatusBadge
+                            status={service.isActive ? "ACTIVE" : "INACTIVE"}
+                          />
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              aria-label={`Edit ${service.name}`}
+                              onClick={() => onOpenEdit(service.id)}
+                              className="inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[13px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                            >
+                              Edit
+                            </button>
 
-                        <button
-                          type="button"
-                          disabled={togglingId === service.id}
-                          aria-label={`${service.isActive ? "Deactivate" : "Activate"} ${service.name}`}
-                          onClick={() => void handleToggleStatus(service)}
-                          className="inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[13px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-                        >
-                          {service.isActive ? "Deactivate" : "Activate"}
-                        </button>
+                            <button
+                              type="button"
+                              disabled={togglingId === service.id}
+                              aria-label={`${service.isActive ? "Deactivate" : "Activate"} ${service.name}`}
+                              onClick={() => void handleToggleStatus(service)}
+                              className="inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[13px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                            >
+                              {service.isActive ? "Deactivate" : "Activate"}
+                            </button>
 
-                        {canManageSchedules && (
-                          <Link
-                            to={`/staff/schedules?serviceId=${encodeURIComponent(service.id)}`}
-                            className="inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[13px] font-medium text-[var(--accent)] hover:opacity-90"
+                            <button
+                              type="button"
+                              aria-expanded={isUnitsExpanded}
+                              onClick={() =>
+                                setExpandedUnitIds((prev) => ({
+                                  ...prev,
+                                  [service.id]: !prev[service.id],
+                                }))
+                              }
+                              className="tabular-nums inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-2.5 text-[13px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                            >
+                              Units ({service.serviceUnits.length})
+                            </button>
+
+                            {canManageSchedules && (
+                              <Link
+                                to={`/staff/schedules?serviceId=${encodeURIComponent(service.id)}`}
+                                className="inline-flex min-h-[34px] items-center rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[13px] font-medium text-[var(--accent)] hover:opacity-90"
+                              >
+                                Schedules
+                              </Link>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {isUnitsExpanded && (
+                        <tr data-testid={`service-units-row-${service.id}`}>
+                          <td
+                            colSpan={9}
+                            className="bg-[var(--bg-surface)] px-4 pb-4 pt-1"
                           >
-                            Schedules
-                          </Link>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                            <ServiceUnitsPanel
+                              service={service}
+                              onRefresh={(message) => {
+                                onNotify(message);
+                                setReloadTick((tick) => tick + 1);
+                              }}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })
               )}
             </tbody>
           </table>

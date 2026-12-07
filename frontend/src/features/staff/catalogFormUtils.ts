@@ -1,6 +1,7 @@
 import type { PaginationMeta } from "../catalog/catalogTypes";
 
 export const MAX_CATEGORY_NAME_LENGTH = 120;
+export const MAX_SERVICE_UNIT_NAME_LENGTH = 120;
 export const MAX_PROVIDER_NAME_LENGTH = 160;
 export const MAX_PROVIDER_ADDRESS_LENGTH = 255;
 export const MAX_PROVIDER_PHONE_LENGTH = 40;
