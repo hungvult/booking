@@ -113,6 +113,8 @@ export const SLOT_INACTIVE_SVC_ID = "dddd0008-0000-4000-8000-000000000008";
 export const SLOT_INACTIVE_PROV_ID = "dddd0009-0000-4000-8000-000000000009";
 export const SLOT_INACTIVE_CAT_ID = "dddd0010-0000-4000-8000-000000000010";
 export const SLOT_EDIT_GUARD_ID = "dddd0011-0000-4000-8000-000000000011";
+export const SLOT_INACTIVE_UNIT_ID = "dddd0012-0000-4000-8000-000000000012";
+export const UNIT_INACTIVE_ID = "eeee0002-0000-4000-8000-000000000001";
 
 interface BookingWhereFilter {
   id?: string;
@@ -123,6 +125,7 @@ interface BookingWhereFilter {
   bookedAt?: { gte?: Date; lte?: Date };
   schedule?: {
     serviceId?: string;
+    serviceUnitId?: string;
     service?: { providerId?: string };
   };
 }
@@ -283,14 +286,24 @@ export function createBookingsReportsPrismaDouble() {
     },
   ];
 
-  const serviceUnits: MemServiceUnit[] = services.map((svc, idx) => ({
-    id: `eeee0001-0000-4000-8000-00000000000${idx + 1}`,
-    serviceId: svc.id,
-    name: "Default",
-    isActive: true,
-    createdAt: now,
-    updatedAt: now,
-  }));
+  const serviceUnits: MemServiceUnit[] = [
+    ...services.map((svc, idx) => ({
+      id: `eeee0001-0000-4000-8000-00000000000${idx + 1}`,
+      serviceId: svc.id,
+      name: "Default",
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    })),
+    {
+      id: UNIT_INACTIVE_ID,
+      serviceId: SVC_SHARED_ID,
+      name: "Closed Unit",
+      isActive: false,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
 
   const defaultUnitId = (serviceId: string): string =>
     serviceUnits.find((unit) => unit.serviceId === serviceId)!.id;
@@ -326,6 +339,10 @@ export function createBookingsReportsPrismaDouble() {
     makeSlot(SLOT_INACTIVE_PROV_ID, SVC_INACTIVE_PROV_ID, 48, 4),
     makeSlot(SLOT_INACTIVE_CAT_ID, SVC_INACTIVE_CAT_ID, 48, 4),
     makeSlot(SLOT_EDIT_GUARD_ID, SVC_BOTH_ID, 72, 4),
+    {
+      ...makeSlot(SLOT_INACTIVE_UNIT_ID, SVC_SHARED_ID, 48, 5),
+      serviceUnitId: UNIT_INACTIVE_ID,
+    },
   ];
 
   const bookings: MemBooking[] = [];
@@ -394,6 +411,12 @@ export function createBookingsReportsPrismaDouble() {
           return false;
         }
         if (
+          where?.schedule?.serviceUnitId &&
+          row.schedule.serviceUnitId !== where.schedule.serviceUnitId
+        ) {
+          return false;
+        }
+        if (
           where?.schedule?.service?.providerId &&
           row.schedule.service.provider.id !== where.schedule.service.providerId
         ) {
@@ -453,6 +476,7 @@ export function createBookingsReportsPrismaDouble() {
   let txChain: Promise<unknown> = Promise.resolve();
 
   const api = {
+    serviceUnits,
     schedules,
     bookings,
     checkConnection: jest.fn(async () => undefined),
@@ -464,9 +488,20 @@ export function createBookingsReportsPrismaDouble() {
           sqlText.includes("FROM schedules") &&
           sqlText.includes("FOR UPDATE")
         ) {
-          const rawId = args[1];
+          const rawArg = args[1];
+          if (Array.isArray(rawArg)) {
+            const idSet = new Set(
+              rawArg.map((id) =>
+                typeof id === "string" ? id.toLowerCase() : "",
+              ),
+            );
+            return schedules
+              .filter((s) => idSet.has(s.id))
+              .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+              .map((s) => ({ id: s.id }));
+          }
           const scheduleId =
-            typeof rawId === "string" ? rawId.toLowerCase() : "";
+            typeof rawArg === "string" ? rawArg.toLowerCase() : "";
           return schedules
             .filter((s) => s.id === scheduleId)
             .map((s) => ({ id: s.id }));
@@ -482,7 +517,17 @@ export function createBookingsReportsPrismaDouble() {
       return [];
     }),
     $transaction: jest.fn((fn: (tx: typeof api) => Promise<unknown>) => {
-      const next = txChain.then(() => fn(api));
+      const next = txChain.then(async () => {
+        const schedulesSnapshot = schedules.map((s) => ({ ...s }));
+        const bookingsSnapshot = bookings.map((b) => ({ ...b }));
+        try {
+          return await fn(api);
+        } catch (error) {
+          schedules.splice(0, schedules.length, ...schedulesSnapshot);
+          bookings.splice(0, bookings.length, ...bookingsSnapshot);
+          throw error;
+        }
+      });
       txChain = next.catch(() => undefined);
       return next;
     }),
@@ -500,6 +545,15 @@ export function createBookingsReportsPrismaDouble() {
         );
         return match ? attachScheduleRelations(match) : null;
       }),
+      findMany: jest.fn(
+        async ({ where }: { where?: { id?: { in?: string[] } } } = {}) => {
+          const inIds = where?.id?.in?.map((id) => id.toLowerCase());
+          const matched = inIds
+            ? schedules.filter((slot) => inIds.includes(slot.id))
+            : schedules;
+          return matched.map(attachScheduleRelations);
+        },
+      ),
       update: jest.fn(
         async ({
           where,

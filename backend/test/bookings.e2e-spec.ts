@@ -15,12 +15,14 @@ import {
   SLOT_INACTIVE_ID,
   SLOT_INACTIVE_PROV_ID,
   SLOT_INACTIVE_SVC_ID,
+  SLOT_INACTIVE_UNIT_ID,
   SLOT_PAST_ID,
   SLOT_SHARED_FAR_ID,
   SLOT_SHARED_NEAR_ID,
   STAFF_ID,
   SVC_BOTH_ID,
   SVC_SHARED_ID,
+  UNIT_INACTIVE_ID,
 } from "./helpers/bookings-reports.double";
 
 describe("Bookings HTTP/RBAC/Lifecycle (e2e)", () => {
@@ -49,6 +51,11 @@ describe("Bookings HTTP/RBAC/Lifecycle (e2e)", () => {
         method: "post",
         path: "/api/v1/bookings",
         body: { scheduleId: SLOT_SHARED_FAR_ID, quantity: 1 },
+      },
+      {
+        method: "post",
+        path: "/api/v1/bookings/batch",
+        body: { items: [{ scheduleId: SLOT_SHARED_FAR_ID, quantity: 1 }] },
       },
       { method: "get", path: "/api/v1/bookings/me" },
       { method: "get", path: `/api/v1/bookings/me/${dummyId}` },
@@ -131,6 +138,12 @@ describe("Bookings HTTP/RBAC/Lifecycle (e2e)", () => {
       .expect(400);
 
     await request(server)
+      .get("/api/v1/bookings/me")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .query({ serviceUnitId: UNIT_INACTIVE_ID })
+      .expect(400);
+
+    await request(server)
       .post("/api/v1/bookings")
       .set("Authorization", `Bearer ${ctx.customer1Token}`)
       .send({ scheduleId: SLOT_SHARED_FAR_ID, quantity: 1, extraField: true })
@@ -191,9 +204,10 @@ describe("Bookings HTTP/RBAC/Lifecycle (e2e)", () => {
       .expect(404);
     expect(missingRes.body.code).toBe("SCHEDULE_NOT_FOUND");
 
-    // Inactive schedule/service/provider/category and past schedule -> 400
+    // Inactive schedule/serviceUnit/service/provider/category and past schedule -> 400
     for (const [slotId, expectedCode] of [
       [SLOT_INACTIVE_ID, "INACTIVE_SCHEDULE"],
+      [SLOT_INACTIVE_UNIT_ID, "INACTIVE_SERVICE_UNIT"],
       [SLOT_INACTIVE_SVC_ID, "INACTIVE_SERVICE"],
       [SLOT_INACTIVE_PROV_ID, "INACTIVE_PROVIDER"],
       [SLOT_INACTIVE_CAT_ID, "INACTIVE_CATEGORY"],
@@ -636,6 +650,26 @@ describe("Bookings HTTP/RBAC/Lifecycle (e2e)", () => {
     expect(byProvider.body.data).toHaveLength(1);
     expect(byProvider.body.data[0].id).toBe(b3.id);
 
+    // Staff filtering by serviceUnitId
+    const sharedUnitId = ctx.prismaDouble.schedules.find(
+      (s) => s.id === SLOT_SHARED_FAR_ID,
+    )!.serviceUnitId;
+    const byServiceUnit = await request(server)
+      .get("/api/v1/bookings")
+      .set("Authorization", `Bearer ${ctx.staffToken}`)
+      .query({ serviceUnitId: sharedUnitId })
+      .expect(200);
+    expect(byServiceUnit.body.data).toHaveLength(1);
+    expect(byServiceUnit.body.data[0].id).toBe(b1.id);
+    expect(byServiceUnit.body.data[0].schedule.serviceUnitId).toBe(
+      sharedUnitId,
+    );
+    expect(byServiceUnit.body.data[0].schedule.serviceUnit).toMatchObject({
+      id: sharedUnitId,
+      name: "Default",
+      isActive: true,
+    });
+
     // Staff pagination across all bookings (sorted bookedAt desc)
     const paginatedAll = await request(server)
       .get("/api/v1/bookings")
@@ -722,5 +756,137 @@ describe("Bookings HTTP/RBAC/Lifecycle (e2e)", () => {
       .send({ capacity: 1 })
       .expect(400);
     expect(capBelowBooked.body.code).toBe("CAPACITY_BELOW_BOOKED");
+  });
+
+  it("supports atomic POST /api/v1/bookings/batch happy path, validations, 404, INACTIVE_SERVICE_UNIT, and rollback", async () => {
+    if (!ctx) throw new Error("App not initialized");
+    const server = ctx.app.getHttpServer();
+
+    // Empty and >20 items -> 400 DTO validation
+    await request(server)
+      .post("/api/v1/bookings/batch")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .send({ items: [] })
+      .expect(400);
+
+    await request(server)
+      .post("/api/v1/bookings/batch")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .send({
+        items: Array.from({ length: 21 }, () => ({
+          scheduleId: SLOT_SHARED_FAR_ID,
+          quantity: 1,
+        })),
+      })
+      .expect(400);
+
+    // Duplicate scheduleId (case-insensitive) -> 400 DUPLICATE_SCHEDULE_IN_BATCH
+    const dupRes = await request(server)
+      .post("/api/v1/bookings/batch")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .send({
+        items: [
+          { scheduleId: SLOT_SHARED_FAR_ID.toUpperCase(), quantity: 1 },
+          { scheduleId: SLOT_SHARED_FAR_ID.toLowerCase(), quantity: 2 },
+        ],
+      })
+      .expect(400);
+    expect(dupRes.body.code).toBe("DUPLICATE_SCHEDULE_IN_BATCH");
+
+    // 404 when one schedule in batch is missing -> zero mutation on first schedule
+    const missingBatchRes = await request(server)
+      .post("/api/v1/bookings/batch")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .send({
+        items: [
+          { scheduleId: SLOT_SHARED_FAR_ID, quantity: 2 },
+          { scheduleId: "99999999-9999-4999-8999-999999999999", quantity: 1 },
+        ],
+      })
+      .expect(404);
+    expect(missingBatchRes.body.code).toBe("SCHEDULE_NOT_FOUND");
+    expect(
+      ctx.prismaDouble.schedules.find((s) => s.id === SLOT_SHARED_FAR_ID)!
+        .bookedCount,
+    ).toBe(0);
+
+    // INACTIVE_SERVICE_UNIT on 2nd item -> 400 and item 1 rolled back
+    const inactiveUnitBatch = await request(server)
+      .post("/api/v1/bookings/batch")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .send({
+        items: [
+          { scheduleId: SLOT_SHARED_FAR_ID, quantity: 2 },
+          { scheduleId: SLOT_INACTIVE_UNIT_ID, quantity: 1 },
+        ],
+      })
+      .expect(400);
+    expect(inactiveUnitBatch.body.code).toBe("INACTIVE_SERVICE_UNIT");
+    expect(
+      ctx.prismaDouble.schedules.find((s) => s.id === SLOT_SHARED_FAR_ID)!
+        .bookedCount,
+    ).toBe(0);
+    expect(ctx.prismaDouble.bookings).toHaveLength(0);
+
+    // Partial capacity overflow on 2nd item -> 409 and item 1 rolled back cleanly
+    const overflowBatch = await request(server)
+      .post("/api/v1/bookings/batch")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .send({
+        items: [
+          { scheduleId: SLOT_SHARED_FAR_ID, quantity: 2 },
+          { scheduleId: SLOT_BOTH_SHARED_ID, quantity: 99 },
+        ],
+      })
+      .expect(409);
+    expect(overflowBatch.body.code).toBe("INSUFFICIENT_CAPACITY");
+    expect(
+      ctx.prismaDouble.schedules.find((s) => s.id === SLOT_SHARED_FAR_ID)!
+        .bookedCount,
+    ).toBe(0);
+    expect(ctx.prismaDouble.bookings).toHaveLength(0);
+
+    // Happy path with descending input order [SLOT_EXCLUSIVE_ID, SLOT_SHARED_FAR_ID]
+    const happyBatch = await request(server)
+      .post("/api/v1/bookings/batch")
+      .set("Authorization", `Bearer ${ctx.customer1Token}`)
+      .send({
+        items: [
+          { scheduleId: SLOT_EXCLUSIVE_ID, quantity: 1 },
+          { scheduleId: SLOT_SHARED_FAR_ID, quantity: 2 },
+        ],
+      })
+      .expect(201);
+
+    expect(happyBatch.body.totalAmount).toBe(420_000 + 300_000);
+    expect(happyBatch.body.bookings).toHaveLength(2);
+    expect(happyBatch.body.bookings[0]).toMatchObject({
+      scheduleId: SLOT_EXCLUSIVE_ID,
+      isExclusive: true,
+      reservedSeats: 4,
+      totalPrice: 420_000,
+      status: BookingStatus.PENDING,
+      schedule: {
+        serviceUnit: { name: "Default", isActive: true },
+      },
+    });
+    expect(happyBatch.body.bookings[1]).toMatchObject({
+      scheduleId: SLOT_SHARED_FAR_ID,
+      isExclusive: false,
+      reservedSeats: 2,
+      totalPrice: 300_000,
+      status: BookingStatus.PENDING,
+      schedule: {
+        serviceUnit: { name: "Default", isActive: true },
+      },
+    });
+    expect(
+      ctx.prismaDouble.schedules.find((s) => s.id === SLOT_EXCLUSIVE_ID)!
+        .bookedCount,
+    ).toBe(4);
+    expect(
+      ctx.prismaDouble.schedules.find((s) => s.id === SLOT_SHARED_FAR_ID)!
+        .bookedCount,
+    ).toBe(2);
   });
 });
