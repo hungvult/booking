@@ -96,6 +96,29 @@ export interface ServiceCategoryRef {
   isActive: boolean;
 }
 
+export interface ServiceUnitRef {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+export interface ServiceUnit {
+  id: string;
+  serviceId: string;
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateServiceUnitPayload {
+  name: string;
+}
+
+export interface UpdateServiceUnitPayload {
+  name: string;
+}
+
 export interface ServiceSummary {
   id: string;
   providerId: string;
@@ -109,12 +132,14 @@ export interface ServiceSummary {
   isActive: boolean;
   provider: ServiceProviderRef;
   category: ServiceCategoryRef;
+  serviceUnits: ServiceUnit[];
   createdAt: string;
   updatedAt: string;
 }
 
 export interface ServiceUpcomingSchedule {
   id: string;
+  serviceUnitId: string;
   startTime: string;
   endTime: string;
   capacity: number;
@@ -126,6 +151,17 @@ export interface ServiceUpcomingSchedule {
 
 export interface ServiceDetail extends ServiceSummary {
   upcomingSchedules: ServiceUpcomingSchedule[];
+}
+
+export interface ServiceAvailabilityParams {
+  from: string;
+  to: string;
+}
+
+export interface ServiceAvailabilityResponse {
+  serviceId: string;
+  serviceUnits: ServiceUnitRef[];
+  slots: ServiceUpcomingSchedule[];
 }
 
 export interface PublicListServicesParams {
@@ -192,6 +228,7 @@ export interface ScheduleServiceRef {
 
 export interface ScheduleSummary {
   id: string;
+  serviceUnitId: string;
   serviceId: string;
   startTime: string;
   endTime: string;
@@ -200,6 +237,7 @@ export interface ScheduleSummary {
   remainingSeats: number;
   isActive: boolean;
   availability: ScheduleAvailability;
+  serviceUnit: ServiceUnitRef;
   service: ScheduleServiceRef;
   createdAt: string;
   updatedAt: string;
@@ -209,6 +247,7 @@ export interface PublicListSchedulesParams {
   page?: number;
   limit?: number;
   serviceId?: string;
+  serviceUnitId?: string;
   providerId?: string;
   from?: string;
   to?: string;
@@ -219,13 +258,13 @@ export interface ManageListSchedulesParams extends PublicListSchedulesParams {
 }
 
 export interface CreateSchedulePayload {
-  serviceId: string;
+  serviceUnitId: string;
   startTime: string;
   endTime?: string;
   capacity?: number;
 }
 
-/** Mutable schedule attributes (`serviceId` is immutable and omitted on updates). */
+/** Mutable schedule attributes (`serviceId` and `serviceUnitId` are immutable and omitted on updates). */
 export interface UpdateSchedulePayload {
   startTime?: string;
   endTime?: string;

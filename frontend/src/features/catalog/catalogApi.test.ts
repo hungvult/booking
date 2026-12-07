@@ -12,7 +12,9 @@ import {
   createProvider,
   createSchedule,
   createService,
+  createServiceUnit,
   getPublicServiceById,
+  getServiceAvailability,
   listManageCategories,
   listManageProviders,
   listManageSchedules,
@@ -30,14 +32,18 @@ import {
   updateScheduleStatus,
   updateService,
   updateServiceStatus,
+  updateServiceUnit,
+  updateServiceUnitStatus,
 } from "./catalogApi";
 import type {
   Category,
   PaginatedResponse,
   Provider,
   ScheduleSummary,
+  ServiceAvailabilityResponse,
   ServiceDetail,
   ServiceSummary,
+  ServiceUnit,
   UpdateCategoryPayload,
   UpdateSchedulePayload,
   UpdateServicePayload,
@@ -148,6 +154,16 @@ describe("catalogApi", () => {
               slug: "fitness",
               isActive: true,
             },
+            serviceUnits: [
+              {
+                id: "unit-1",
+                serviceId: "svc-1",
+                name: "Default",
+                isActive: true,
+                createdAt: "2026-12-01T00:00:00.000Z",
+                updatedAt: "2026-12-01T00:00:00.000Z",
+              },
+            ],
             createdAt: "2026-12-01T00:00:00.000Z",
             updatedAt: "2026-12-01T00:00:00.000Z",
           },
@@ -219,9 +235,20 @@ describe("catalogApi", () => {
           slug: "wellness",
           isActive: true,
         },
+        serviceUnits: [
+          {
+            id: "unit-1",
+            serviceId: "svc-1",
+            name: "Suite 1",
+            isActive: true,
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          },
+        ],
         upcomingSchedules: [
           {
             id: "sch-1",
+            serviceUnitId: "unit-1",
             startTime: "2027-01-10T09:00:00.000Z",
             endTime: "2027-01-10T10:00:00.000Z",
             capacity: 4,
@@ -289,6 +316,68 @@ describe("catalogApi", () => {
       await updateServiceStatus("svc-1", { isActive: false });
       expect(captured[3].method).toBe("patch");
       expect(captured[3].url).toBe("/services/svc-1/status");
+      expect(parseBody(captured[3].data)).toEqual({ isActive: false });
+    });
+
+    it("creates, renames, toggles service units and fetches availability", async () => {
+      const captured: InternalAxiosRequestConfig[] = [];
+      const unit: ServiceUnit = {
+        id: "unit-1",
+        serviceId: "svc-1",
+        name: "Court 1",
+        isActive: true,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      };
+      const availability: ServiceAvailabilityResponse = {
+        serviceId: "svc-1",
+        serviceUnits: [{ id: "unit-1", name: "Court 1", isActive: true }],
+        slots: [
+          {
+            id: "sch-1",
+            serviceUnitId: "unit-1",
+            startTime: "2027-01-10T09:00:00.000Z",
+            endTime: "2027-01-10T10:00:00.000Z",
+            capacity: 4,
+            bookedCount: 1,
+            remainingSeats: 3,
+            isActive: true,
+            availability: "OPEN",
+          },
+        ],
+      };
+
+      apiClient.defaults.adapter = async (config) => {
+        captured.push(config);
+        if (config.url?.endsWith("/availability")) {
+          return makeResponse(config, 200, availability);
+        }
+        return makeResponse(config, 200, unit);
+      };
+
+      const avail = await getServiceAvailability("svc-1", {
+        from: "2027-01-10T00:00",
+        to: "2027-01-17T23:59",
+      });
+      expect(avail).toEqual(availability);
+      expect(captured[0].method).toBe("get");
+      expect(captured[0].url).toBe("/services/svc-1/availability");
+      expect(captured[0].params.from).toMatch(EXPLICIT_ISO_REGEX);
+      expect(captured[0].params.to).toMatch(EXPLICIT_ISO_REGEX);
+
+      await createServiceUnit("svc-1", { name: "  Court 1  " });
+      expect(captured[1].method).toBe("post");
+      expect(captured[1].url).toBe("/services/svc-1/units");
+      expect(parseBody(captured[1].data)).toEqual({ name: "Court 1" });
+
+      await updateServiceUnit("svc-1", "unit-1", { name: "  Court A  " });
+      expect(captured[2].method).toBe("patch");
+      expect(captured[2].url).toBe("/services/svc-1/units/unit-1");
+      expect(parseBody(captured[2].data)).toEqual({ name: "Court A" });
+
+      await updateServiceUnitStatus("svc-1", "unit-1", { isActive: false });
+      expect(captured[3].method).toBe("patch");
+      expect(captured[3].url).toBe("/services/svc-1/units/unit-1/status");
       expect(parseBody(captured[3].data)).toEqual({ isActive: false });
     });
   });
@@ -416,6 +505,7 @@ describe("catalogApi", () => {
       const captured: InternalAxiosRequestConfig[] = [];
       const schedule: ScheduleSummary = {
         id: "sch-1",
+        serviceUnitId: "unit-1",
         serviceId: "svc-1",
         startTime: "2027-01-10T09:00:00.000Z",
         endTime: "2027-01-10T10:00:00.000Z",
@@ -424,6 +514,11 @@ describe("catalogApi", () => {
         remainingSeats: 12,
         isActive: true,
         availability: "OPEN",
+        serviceUnit: {
+          id: "unit-1",
+          name: "Default",
+          isActive: true,
+        },
         service: {
           id: "svc-1",
           name: "Morning Strength",
@@ -461,30 +556,38 @@ describe("catalogApi", () => {
 
       await listPublicSchedules({
         serviceId: "svc-1",
+        serviceUnitId: "unit-1",
         from: "2027-01-10T00:00",
         to: "",
       });
       expect(captured[0].url).toBe("/schedules");
       expect(captured[0].params.serviceId).toBe("svc-1");
+      expect(captured[0].params.serviceUnitId).toBe("unit-1");
       expect(captured[0].params.from).toMatch(EXPLICIT_ISO_REGEX);
       expect("to" in captured[0].params).toBe(false);
 
-      await listManageSchedules({ isActive: false, providerId: "prov-1" });
+      await listManageSchedules({
+        isActive: false,
+        providerId: "prov-1",
+        serviceUnitId: "unit-1",
+      });
       expect(captured[1].url).toBe("/schedules/manage");
       expect(captured[1].params).toEqual({
         isActive: false,
         providerId: "prov-1",
+        serviceUnitId: "unit-1",
       });
 
       await createSchedule({
-        serviceId: "svc-1",
+        serviceUnitId: "unit-1",
         startTime: "2027-01-10T09:00",
         capacity: 12,
       });
       expect(captured[2].method).toBe("post");
       expect(captured[2].url).toBe("/schedules");
       const createBody = parseBody(captured[2].data);
-      expect(createBody.serviceId).toBe("svc-1");
+      expect(createBody.serviceUnitId).toBe("unit-1");
+      expect("serviceId" in createBody).toBe(false);
       expect(createBody.startTime).toMatch(EXPLICIT_ISO_REGEX);
       expect(createBody.capacity).toBe(12);
       expect("endTime" in createBody).toBe(false);
@@ -533,6 +636,13 @@ describe("catalogApi", () => {
       const encodedId = encodeURIComponent(rawId);
 
       await getPublicServiceById(rawId);
+      await getServiceAvailability(rawId, {
+        from: "2027-01-10T00:00",
+        to: "2027-01-17T00:00",
+      });
+      await createServiceUnit(rawId, { name: "Unit 1" });
+      await updateServiceUnit(rawId, rawId, { name: "Unit 2" });
+      await updateServiceUnitStatus(rawId, rawId, { isActive: false });
       await updateService(rawId, { name: "Updated" });
       await updateServiceStatus(rawId, { isActive: true });
       await updateCategory(rawId, { name: "Updated" });
@@ -544,6 +654,10 @@ describe("catalogApi", () => {
 
       expect(captured).toEqual([
         `/services/${encodedId}`,
+        `/services/${encodedId}/availability`,
+        `/services/${encodedId}/units`,
+        `/services/${encodedId}/units/${encodedId}`,
+        `/services/${encodedId}/units/${encodedId}/status`,
         `/services/${encodedId}`,
         `/services/${encodedId}/status`,
         `/categories/${encodedId}`,

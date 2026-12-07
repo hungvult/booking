@@ -16,6 +16,16 @@ export interface CreateBookingRequest {
   isExclusive?: boolean;
 }
 
+export interface CreateBatchBookingRequest {
+  items: CreateBookingRequest[];
+}
+
+export interface BookingServiceUnitRef {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
 export interface BookingCustomerRef {
   id: string;
   email: string;
@@ -48,13 +58,20 @@ export interface BookingServiceRef {
 
 export interface BookingScheduleRef {
   id: string;
+  serviceUnitId: string;
   serviceId: string;
   startTime: string;
   endTime: string;
   capacity: number;
   bookedCount: number;
   isActive: boolean;
+  serviceUnit: BookingServiceUnitRef;
   service: BookingServiceRef;
+}
+
+export interface BatchBookingResponse {
+  bookings: BookingSummary[];
+  totalAmount: number;
 }
 
 export interface BookingSummary {
@@ -89,6 +106,7 @@ export interface ListMyBookingsQuery {
 export interface ManageListBookingsQuery extends ListMyBookingsQuery {
   customerId?: string;
   serviceId?: string;
+  serviceUnitId?: string;
   providerId?: string;
   scheduleId?: string;
 }

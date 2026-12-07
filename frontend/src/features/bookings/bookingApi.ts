@@ -2,9 +2,11 @@ import { apiClient } from "../../api/client";
 import { cleanQueryParams, toExplicitIsoString } from "../catalog/catalogApi";
 import type { PaginatedResponse } from "../catalog/catalogTypes";
 import type {
+  BatchBookingResponse,
   BookingSummary,
   BookingsReportQuery,
   BookingsReportResponse,
+  CreateBatchBookingRequest,
   CreateBookingRequest,
   ListMyBookingsQuery,
   ManageListBookingsQuery,
@@ -67,19 +69,38 @@ async function transitionManagedBooking(
   return response.data;
 }
 
-/** Creates a customer booking for an upcoming active schedule slot (`POST /bookings`). */
-export async function createBooking(
+function normalizeBookingItem(
   payload: CreateBookingRequest,
-): Promise<BookingSummary> {
-  const body: CreateBookingRequest = {
+): CreateBookingRequest {
+  const item: CreateBookingRequest = {
     scheduleId: payload.scheduleId,
     quantity: Math.trunc(payload.quantity),
   };
   if (payload.isExclusive !== undefined) {
-    body.isExclusive = payload.isExclusive;
+    item.isExclusive = payload.isExclusive;
   }
+  return item;
+}
 
-  const response = await apiClient.post<BookingSummary>("/bookings", body);
+/** Creates a customer booking for an upcoming active schedule slot (`POST /bookings`). */
+export async function createBooking(
+  payload: CreateBookingRequest,
+): Promise<BookingSummary> {
+  const response = await apiClient.post<BookingSummary>(
+    "/bookings",
+    normalizeBookingItem(payload),
+  );
+  return response.data;
+}
+
+/** Creates an atomic batch of customer bookings across 1..20 unique slots (`POST /bookings/batch`). */
+export async function createBatchBooking(
+  payload: CreateBatchBookingRequest,
+): Promise<BatchBookingResponse> {
+  const response = await apiClient.post<BatchBookingResponse>(
+    "/bookings/batch",
+    { items: payload.items.map(normalizeBookingItem) },
+  );
   return response.data;
 }
 
@@ -131,6 +152,7 @@ export async function listManageBookings(
         to: query.to,
         customerId: query.customerId,
         serviceId: query.serviceId,
+        serviceUnitId: query.serviceUnitId,
         providerId: query.providerId,
         scheduleId: query.scheduleId,
         page: query.page,
