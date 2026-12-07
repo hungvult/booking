@@ -90,15 +90,18 @@ export class SchedulesController {
   @RequirePermissions("schedule:manage")
   @Post()
   @ApiOperation({
-    summary: "Create a discrete schedule slot under an active service",
+    summary: "Create a discrete schedule slot under an active ServiceUnit",
   })
   @ApiCreatedResponse({ type: ScheduleSummaryDto })
   @ApiBadRequestResponse({
-    description: "Invalid schedule window, capacity, or inactive service",
+    description: "Invalid schedule window, capacity, or inactive relation",
   })
   @ApiUnauthorizedResponse({ description: "Missing or invalid access token" })
   @ApiForbiddenResponse({ description: "Missing schedule:manage permission" })
-  @ApiNotFoundResponse({ description: "Service not found" })
+  @ApiNotFoundResponse({ description: "Service unit not found" })
+  @ApiConflictResponse({
+    description: "Schedule overlaps an existing active slot in this unit",
+  })
   create(@Body() dto: CreateScheduleDto): Promise<ScheduleSummaryDto> {
     return this.schedulesService.create(dto);
   }
@@ -107,7 +110,8 @@ export class SchedulesController {
   @RequirePermissions("schedule:manage")
   @Patch(":id")
   @ApiOperation({
-    summary: "Update schedule time window or capacity (serviceId is immutable)",
+    summary:
+      "Update schedule time window or capacity (serviceUnitId and serviceId are immutable)",
   })
   @ApiParam({ name: "id", type: String, format: "uuid" })
   @ApiOkResponse({ type: ScheduleSummaryDto })
@@ -119,7 +123,7 @@ export class SchedulesController {
   @ApiNotFoundResponse({ description: "Schedule not found" })
   @ApiConflictResponse({
     description:
-      "Cannot modify time window when bookings exist or capacity when a seat-holding exclusive booking exists",
+      "Overlaps an existing active slot, has bookings on time edit, or has an exclusive booking on capacity edit",
   })
   update(
     @Param("id", ParseUUIDPipe) id: string,
@@ -134,10 +138,15 @@ export class SchedulesController {
   @ApiOperation({ summary: "Activate or soft-deactivate a schedule slot" })
   @ApiParam({ name: "id", type: String, format: "uuid" })
   @ApiOkResponse({ type: ScheduleSummaryDto })
-  @ApiBadRequestResponse({ description: "Invalid schedule ID or status" })
+  @ApiBadRequestResponse({
+    description: "Invalid schedule ID, status, or inactive service unit",
+  })
   @ApiUnauthorizedResponse({ description: "Missing or invalid access token" })
   @ApiForbiddenResponse({ description: "Missing schedule:manage permission" })
   @ApiNotFoundResponse({ description: "Schedule not found" })
+  @ApiConflictResponse({
+    description: "Activating schedule overlaps an existing active slot",
+  })
   updateStatus(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: UpdateCatalogStatusDto,

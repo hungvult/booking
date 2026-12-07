@@ -10,7 +10,7 @@ import type { PrismaService } from "../../common/prisma/prisma.service";
 import { SchedulesService } from "./schedules.service";
 
 interface MockSchedulesPrisma {
-  service: {
+  serviceUnit: {
     findUnique: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
   };
   schedule: {
@@ -32,10 +32,12 @@ interface MockSchedulesPrisma {
 
 const SERVICE_ID = "33333333-3333-4333-8333-333333333333";
 const SCHEDULE_ID = "44444444-4444-4444-8444-444444444444";
+const UNIT_ID = "55555555-5555-4555-8555-555555555555";
 
 function makeScheduleRow(overrides: Record<string, unknown> = {}) {
   return {
     id: SCHEDULE_ID,
+    serviceUnitId: UNIT_ID,
     serviceId: SERVICE_ID,
     startTime: new Date("2027-01-10T09:00:00.000Z"),
     endTime: new Date("2027-01-10T10:00:00.000Z"),
@@ -44,6 +46,11 @@ function makeScheduleRow(overrides: Record<string, unknown> = {}) {
     isActive: true,
     createdAt: new Date("2027-01-01T00:00:00.000Z"),
     updatedAt: new Date("2027-01-01T00:00:00.000Z"),
+    serviceUnit: {
+      id: UNIT_ID,
+      name: "Default",
+      isActive: true,
+    },
     service: {
       id: SERVICE_ID,
       name: "Morning Strength",
@@ -65,7 +72,7 @@ function makeScheduleRow(overrides: Record<string, unknown> = {}) {
 
 function createMockPrisma(): MockSchedulesPrisma {
   const mock: MockSchedulesPrisma = {
-    service: { findUnique: jest.fn(async () => null) },
+    serviceUnit: { findUnique: jest.fn(async () => null) },
     schedule: {
       findMany: jest.fn(async () => []),
       count: jest.fn(async () => 0),
@@ -81,6 +88,13 @@ function createMockPrisma(): MockSchedulesPrisma {
     $transaction: jest.fn(async (fn) => fn(mock)),
   };
   return mock;
+}
+
+function makeExclusionError(): Prisma.PrismaClientUnknownRequestError {
+  return new Prisma.PrismaClientUnknownRequestError(
+    'conflicting key value violates exclusion constraint "schedules_unit_overlap_excl"',
+    { clientVersion: "6.19.3" },
+  );
 }
 
 describe("SchedulesService", () => {
@@ -112,8 +126,19 @@ describe("SchedulesService", () => {
       page: 1,
       limit: 10,
       serviceId: SERVICE_ID,
+      serviceUnitId: UNIT_ID,
     });
+    expect(mockPrisma.schedule.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          serviceId: SERVICE_ID,
+          serviceUnitId: UNIT_ID,
+        }),
+      }),
+    );
     expect(result.data[0]).toMatchObject({
+      serviceUnitId: UNIT_ID,
+      serviceUnit: { id: UNIT_ID, name: "Default", isActive: true },
       availability: "FULL",
       remainingSeats: 0,
     });
@@ -121,23 +146,49 @@ describe("SchedulesService", () => {
       availability: "DISABLED",
       remainingSeats: 8,
     });
+
+    mockPrisma.schedule.findMany.mockResolvedValueOnce([]);
+    mockPrisma.schedule.count.mockResolvedValueOnce(0);
+    await service.listPublic({ page: 1, limit: 10, serviceUnitId: UNIT_ID });
+    expect(mockPrisma.schedule.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          isActive: true,
+          serviceUnitId: UNIT_ID,
+          serviceUnit: { isActive: true },
+        }),
+      }),
+    );
   });
 
-  it("throws NotFoundException on missing public schedule lookup", async () => {
+  it("filters active serviceUnit on findPublicById and throws NotFoundException when missing", async () => {
     mockPrisma.schedule.findFirst.mockResolvedValueOnce(null);
     await expect(service.findPublicById(SCHEDULE_ID)).rejects.toThrow(
       NotFoundException,
     );
+    expect(mockPrisma.schedule.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: SCHEDULE_ID,
+          isActive: true,
+          serviceUnit: { isActive: true },
+        }),
+      }),
+    );
   });
 
-  it("creates schedules defaulting endTime from service.durationMinutes and capacity from service.capacity", async () => {
-    mockPrisma.service.findUnique.mockResolvedValueOnce({
-      id: SERVICE_ID,
-      durationMinutes: 90,
-      capacity: 6,
+  it("creates schedules under serviceUnitId defaulting endTime and capacity from unit.service", async () => {
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce({
+      id: UNIT_ID,
       isActive: true,
-      provider: { isActive: true },
-      category: { isActive: true },
+      service: {
+        id: SERVICE_ID,
+        durationMinutes: 90,
+        capacity: 6,
+        isActive: true,
+        provider: { isActive: true },
+        category: { isActive: true },
+      },
     });
     mockPrisma.schedule.create.mockResolvedValueOnce(
       makeScheduleRow({
@@ -149,14 +200,17 @@ describe("SchedulesService", () => {
     );
 
     const created = await service.create({
-      serviceId: SERVICE_ID,
+      serviceUnitId: UNIT_ID,
       startTime: "2027-01-10T09:00:00.000Z",
     });
 
     expect(created.remainingSeats).toBe(6);
+    expect(created.serviceUnitId).toBe(UNIT_ID);
     expect(mockPrisma.schedule.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
+          serviceUnitId: UNIT_ID,
+          serviceId: SERVICE_ID,
           startTime: new Date("2027-01-10T09:00:00.000Z"),
           endTime: new Date("2027-01-10T10:30:00.000Z"),
           capacity: 6,
@@ -166,78 +220,148 @@ describe("SchedulesService", () => {
     );
   });
 
-  it("rejects inactive service, inactive provider, inactive category, and inverted time windows on create", async () => {
-    mockPrisma.service.findUnique.mockResolvedValueOnce(null);
+  it("rejects missing/inactive service unit, service, provider, category, inverted windows, and overlaps on create", async () => {
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce(null);
     await expect(
       service.create({
-        serviceId: SERVICE_ID,
+        serviceUnitId: UNIT_ID,
         startTime: "2027-01-10T09:00:00.000Z",
       }),
     ).rejects.toThrow(NotFoundException);
 
-    mockPrisma.service.findUnique.mockResolvedValueOnce({
-      id: SERVICE_ID,
-      durationMinutes: 60,
-      capacity: 10,
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce({
+      id: UNIT_ID,
       isActive: false,
-      provider: { isActive: true },
-      category: { isActive: true },
+      service: {
+        id: SERVICE_ID,
+        durationMinutes: 60,
+        capacity: 10,
+        isActive: true,
+        provider: { isActive: true },
+        category: { isActive: true },
+      },
     });
     await expect(
       service.create({
-        serviceId: SERVICE_ID,
+        serviceUnitId: UNIT_ID,
         startTime: "2027-01-10T09:00:00.000Z",
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: "INACTIVE_SERVICE_UNIT" },
+    });
 
-    mockPrisma.service.findUnique.mockResolvedValueOnce({
-      id: SERVICE_ID,
-      durationMinutes: 60,
-      capacity: 10,
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce({
+      id: UNIT_ID,
       isActive: true,
-      provider: { isActive: false },
-      category: { isActive: true },
+      service: {
+        id: SERVICE_ID,
+        durationMinutes: 60,
+        capacity: 10,
+        isActive: false,
+        provider: { isActive: true },
+        category: { isActive: true },
+      },
     });
     await expect(
       service.create({
-        serviceId: SERVICE_ID,
+        serviceUnitId: UNIT_ID,
         startTime: "2027-01-10T09:00:00.000Z",
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: "INACTIVE_SERVICE" },
+    });
 
-    mockPrisma.service.findUnique.mockResolvedValueOnce({
-      id: SERVICE_ID,
-      durationMinutes: 60,
-      capacity: 10,
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce({
+      id: UNIT_ID,
       isActive: true,
-      provider: { isActive: true },
-      category: { isActive: false },
+      service: {
+        id: SERVICE_ID,
+        durationMinutes: 60,
+        capacity: 10,
+        isActive: true,
+        provider: { isActive: false },
+        category: { isActive: true },
+      },
     });
     await expect(
       service.create({
-        serviceId: SERVICE_ID,
+        serviceUnitId: UNIT_ID,
         startTime: "2027-01-10T09:00:00.000Z",
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: "INACTIVE_PROVIDER" },
+    });
 
-    mockPrisma.service.findUnique.mockResolvedValueOnce({
-      id: SERVICE_ID,
-      durationMinutes: 60,
-      capacity: 10,
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce({
+      id: UNIT_ID,
       isActive: true,
-      provider: { isActive: true },
-      category: { isActive: true },
+      service: {
+        id: SERVICE_ID,
+        durationMinutes: 60,
+        capacity: 10,
+        isActive: true,
+        provider: { isActive: true },
+        category: { isActive: false },
+      },
     });
     await expect(
       service.create({
-        serviceId: SERVICE_ID,
+        serviceUnitId: UNIT_ID,
+        startTime: "2027-01-10T09:00:00.000Z",
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: "INACTIVE_CATEGORY" },
+    });
+
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce({
+      id: UNIT_ID,
+      isActive: true,
+      service: {
+        id: SERVICE_ID,
+        durationMinutes: 60,
+        capacity: 10,
+        isActive: true,
+        provider: { isActive: true },
+        category: { isActive: true },
+      },
+    });
+    await expect(
+      service.create({
+        serviceUnitId: UNIT_ID,
         startTime: "2027-01-10T10:00:00.000Z",
         endTime: "2027-01-10T09:00:00.000Z",
       }),
     ).rejects.toThrow(BadRequestException);
+
+    mockPrisma.serviceUnit.findUnique.mockResolvedValueOnce({
+      id: UNIT_ID,
+      isActive: true,
+      service: {
+        id: SERVICE_ID,
+        durationMinutes: 60,
+        capacity: 10,
+        isActive: true,
+        provider: { isActive: true },
+        category: { isActive: true },
+      },
+    });
+    mockPrisma.schedule.create.mockRejectedValueOnce(makeExclusionError());
+    await expect(
+      service.create({
+        serviceUnitId: UNIT_ID,
+        startTime: "2027-01-10T09:00:00.000Z",
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: "SCHEDULE_OVERLAP" },
+    });
   });
 
-  it("enforces time order and capacity >= bookedCount on transactional update and toggles status", async () => {
+  it("enforces time order, capacity >= bookedCount, overlap 409, and status unit checks", async () => {
     mockPrisma.schedule.findUnique.mockResolvedValueOnce({
       id: SCHEDULE_ID,
       startTime: new Date("2027-01-10T09:00:00.000Z"),
@@ -254,6 +378,25 @@ describe("SchedulesService", () => {
       startTime: new Date("2027-01-10T09:00:00.000Z"),
       endTime: new Date("2027-01-10T10:00:00.000Z"),
       capacity: 10,
+      bookedCount: 0,
+    });
+    mockPrisma.booking.findFirst.mockResolvedValueOnce(null);
+    mockPrisma.schedule.update.mockRejectedValueOnce(makeExclusionError());
+    await expect(
+      service.update(SCHEDULE_ID, {
+        startTime: "2027-01-10T10:00:00.000Z",
+        endTime: "2027-01-10T11:00:00.000Z",
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: "SCHEDULE_OVERLAP" },
+    });
+
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      startTime: new Date("2027-01-10T09:00:00.000Z"),
+      endTime: new Date("2027-01-10T10:00:00.000Z"),
+      capacity: 10,
       bookedCount: 4,
     });
     mockPrisma.schedule.update.mockResolvedValueOnce(
@@ -262,6 +405,10 @@ describe("SchedulesService", () => {
     const updated = await service.update(SCHEDULE_ID, { capacity: 12 });
     expect(updated.remainingSeats).toBe(8);
 
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      serviceUnit: { isActive: true },
+    });
     mockPrisma.schedule.update.mockResolvedValueOnce(
       makeScheduleRow({ isActive: false }),
     );
@@ -270,12 +417,30 @@ describe("SchedulesService", () => {
     });
     expect(toggled.availability).toBe("DISABLED");
 
-    mockPrisma.schedule.update.mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError("missing", {
-        code: "P2025",
-        clientVersion: "6.19.3",
-      }),
-    );
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      serviceUnit: { isActive: false },
+    });
+    await expect(
+      service.updateStatus(SCHEDULE_ID, { isActive: true }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: "INACTIVE_SERVICE_UNIT" },
+    });
+
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce({
+      id: SCHEDULE_ID,
+      serviceUnit: { isActive: true },
+    });
+    mockPrisma.schedule.update.mockRejectedValueOnce(makeExclusionError());
+    await expect(
+      service.updateStatus(SCHEDULE_ID, { isActive: true }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: "SCHEDULE_OVERLAP" },
+    });
+
+    mockPrisma.schedule.findUnique.mockResolvedValueOnce(null);
     await expect(
       service.updateStatus(SCHEDULE_ID, { isActive: true }),
     ).rejects.toThrow(NotFoundException);

@@ -16,6 +16,11 @@ export class PublicListSchedulesQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({ format: "uuid" })
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsUUID()
+  serviceUnitId?: string;
+
+  @ApiPropertyOptional({ format: "uuid" })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsUUID()
   providerId?: string;
 
   @ApiPropertyOptional({ type: String, format: "date-time" })
