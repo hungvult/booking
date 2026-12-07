@@ -42,8 +42,18 @@ export interface MemService {
   isActive: boolean;
 }
 
+export interface MemServiceUnit {
+  id: string;
+  serviceId: string;
+  name: string;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface MemSchedule {
   id: string;
+  serviceUnitId: string;
   serviceId: string;
   startTime: Date;
   endTime: Date;
@@ -273,6 +283,18 @@ export function createBookingsReportsPrismaDouble() {
     },
   ];
 
+  const serviceUnits: MemServiceUnit[] = services.map((svc, idx) => ({
+    id: `eeee0001-0000-4000-8000-00000000000${idx + 1}`,
+    serviceId: svc.id,
+    name: "Default",
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  const defaultUnitId = (serviceId: string): string =>
+    serviceUnits.find((unit) => unit.serviceId === serviceId)!.id;
+
   const makeSlot = (
     id: string,
     serviceId: string,
@@ -281,6 +303,7 @@ export function createBookingsReportsPrismaDouble() {
     isActive = true,
   ): MemSchedule => ({
     id,
+    serviceUnitId: defaultUnitId(serviceId),
     serviceId,
     startTime: hoursFromNow(startOffsetHours),
     endTime: hoursFromNow(startOffsetHours + 1),
@@ -311,10 +334,12 @@ export function createBookingsReportsPrismaDouble() {
     ...svc,
     provider: providers.find((p) => p.id === svc.providerId)!,
     category: categories.find((c) => c.id === svc.categoryId)!,
+    serviceUnits: serviceUnits.filter((unit) => unit.serviceId === svc.id),
   });
 
   const attachScheduleRelations = (slot: MemSchedule) => ({
     ...slot,
+    serviceUnit: serviceUnits.find((unit) => unit.id === slot.serviceUnitId)!,
     service: attachServiceRelations(
       services.find((s) => s.id === slot.serviceId)!,
     ),

@@ -4,12 +4,13 @@ import { PrismaService } from "../../src/common/prisma/prisma.service";
 
 export const INT4_MAX = 2_147_483_647;
 
-/** Deletes all PostgreSQL test rows in strict FK-safe order (`booking` before `schedule`/`user`). */
+/** Deletes all PostgreSQL test rows in strict FK-safe order (`booking` before `schedule`/`serviceUnit`/`user`). */
 export async function cleanBookingsDatabase(
   prisma: PrismaService,
 ): Promise<void> {
   await prisma.booking.deleteMany();
   await prisma.schedule.deleteMany();
+  await prisma.serviceUnit.deleteMany();
   await prisma.service.deleteMany();
   await prisma.provider.deleteMany();
   await prisma.category.deleteMany();
@@ -77,10 +78,18 @@ export async function seedPgServiceAndSlot(
       isActive: true,
     },
   });
+  const serviceUnit = await prisma.serviceUnit.create({
+    data: {
+      serviceId: service.id,
+      name: "Default",
+      isActive: true,
+    },
+  });
   const startTime = new Date(Date.now() + options.startOffsetHours * 3_600_000);
   const endTime = new Date(startTime.getTime() + 3_600_000);
   const slot = await prisma.schedule.create({
     data: {
+      serviceUnitId: serviceUnit.id,
       serviceId: service.id,
       startTime,
       endTime,
@@ -89,7 +98,7 @@ export async function seedPgServiceAndSlot(
       isActive: true,
     },
   });
-  return { category, provider, service, slot };
+  return { category, provider, service, serviceUnit, slot };
 }
 
 /** Asserts `schedule.bookedCount` equals the sum of seat-holding bookings and stays within `[0, capacity]`. */
