@@ -1,10 +1,13 @@
 import { ValidationPipe } from "@nestjs/common";
 import { BookingMode } from "@prisma/client";
+import { CreateServiceUnitDto } from "./create-service-unit.dto";
 import { CreateServiceDto } from "./create-service.dto";
 import {
   ManageListServicesQueryDto,
   PublicListServicesQueryDto,
 } from "./list-services-query.dto";
+import { ServiceAvailabilityQueryDto } from "./service-availability-query.dto";
+import { UpdateServiceUnitDto } from "./update-service-unit.dto";
 import { UpdateServiceDto } from "./update-service.dto";
 
 const UUID_1 = "11111111-1111-4111-8111-111111111111";
@@ -134,5 +137,73 @@ describe("Services DTOs", () => {
         { type: "query", metatype: PublicListServicesQueryDto },
       ),
     ).rejects.toThrow();
+  });
+
+  it("validates CreateServiceUnitDto and UpdateServiceUnitDto name bounds", async () => {
+    const created = await pipe.transform(
+      { name: "  Court 1  " },
+      { type: "body", metatype: CreateServiceUnitDto },
+    );
+    expect(created).toEqual({ name: "Court 1" });
+
+    const updated = await pipe.transform(
+      { name: "  Suite A  " },
+      { type: "body", metatype: UpdateServiceUnitDto },
+    );
+    expect(updated).toEqual({ name: "Suite A" });
+
+    for (const invalid of [
+      { name: "" },
+      { name: "   " },
+      { name: "a".repeat(121) },
+      { name: 123 },
+      { name: "Valid", serviceId: UUID_1 },
+    ]) {
+      await expect(
+        pipe.transform(invalid, {
+          type: "body",
+          metatype: CreateServiceUnitDto,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        pipe.transform(invalid, {
+          type: "body",
+          metatype: UpdateServiceUnitDto,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it("validates ServiceAvailabilityQueryDto with required explicit-timezone from and to", async () => {
+    const valid = await pipe.transform(
+      {
+        from: "2027-01-10T00:00:00.000Z",
+        to: "2027-01-17T00:00:00+07:00",
+      },
+      { type: "query", metatype: ServiceAvailabilityQueryDto },
+    );
+    expect(valid).toEqual({
+      from: "2027-01-10T00:00:00.000Z",
+      to: "2027-01-17T00:00:00+07:00",
+    });
+
+    for (const invalid of [
+      {},
+      { from: "2027-01-10T00:00:00.000Z" },
+      { to: "2027-01-17T00:00:00.000Z" },
+      { from: "2027-01-10T00:00:00", to: "2027-01-17T00:00:00Z" },
+      {
+        from: "2027-01-10T00:00:00Z",
+        to: "2027-01-17T00:00:00Z",
+        extra: "nope",
+      },
+    ]) {
+      await expect(
+        pipe.transform(invalid, {
+          type: "query",
+          metatype: ServiceAvailabilityQueryDto,
+        }),
+      ).rejects.toThrow();
+    }
   });
 });

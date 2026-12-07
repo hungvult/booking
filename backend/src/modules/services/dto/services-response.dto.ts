@@ -42,6 +42,37 @@ export class ServiceCategoryRefDto {
   isActive!: boolean;
 }
 
+export class ServiceUnitRefDto {
+  @ApiProperty({ format: "uuid" })
+  id!: string;
+
+  @ApiProperty({ example: "Court 1" })
+  name!: string;
+
+  @ApiProperty({ example: true })
+  isActive!: boolean;
+}
+
+export class ServiceUnitSummaryDto {
+  @ApiProperty({ format: "uuid" })
+  id!: string;
+
+  @ApiProperty({ format: "uuid" })
+  serviceId!: string;
+
+  @ApiProperty({ example: "Court 1" })
+  name!: string;
+
+  @ApiProperty({ example: true })
+  isActive!: boolean;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt!: Date;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  updatedAt!: Date;
+}
+
 export class ServiceSummaryDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
@@ -83,6 +114,9 @@ export class ServiceSummaryDto {
   @ApiProperty({ type: () => ServiceCategoryRefDto })
   category!: ServiceCategoryRefDto;
 
+  @ApiProperty({ type: () => ServiceUnitSummaryDto, isArray: true })
+  serviceUnits!: ServiceUnitSummaryDto[];
+
   @ApiProperty({ type: String, format: "date-time" })
   createdAt!: Date;
 
@@ -93,6 +127,9 @@ export class ServiceSummaryDto {
 export class ServiceUpcomingScheduleDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
+
+  @ApiProperty({ format: "uuid" })
+  serviceUnitId!: string;
 
   @ApiProperty({ type: String, format: "date-time" })
   startTime!: Date;
@@ -119,6 +156,17 @@ export class ServiceUpcomingScheduleDto {
 export class ServiceDetailDto extends ServiceSummaryDto {
   @ApiProperty({ type: () => ServiceUpcomingScheduleDto, isArray: true })
   upcomingSchedules!: ServiceUpcomingScheduleDto[];
+}
+
+export class ServiceAvailabilityResponseDto {
+  @ApiProperty({ format: "uuid" })
+  serviceId!: string;
+
+  @ApiProperty({ type: () => ServiceUnitRefDto, isArray: true })
+  serviceUnits!: ServiceUnitRefDto[];
+
+  @ApiProperty({ type: () => ServiceUpcomingScheduleDto, isArray: true })
+  slots!: ServiceUpcomingScheduleDto[];
 }
 
 export class PaginatedServicesResponseDto {
