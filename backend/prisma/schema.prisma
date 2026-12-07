@@ -84,20 +84,21 @@ model Category {
 }
 
 model Service {
-  id              String      @id @default(uuid()) @db.Uuid
-  providerId      String      @map("provider_id") @db.Uuid
-  categoryId      String      @map("category_id") @db.Uuid
-  name            String      @db.VarChar(160)
-  description     String?     @db.Text
-  durationMinutes Int         @map("duration_minutes")
+  id              String        @id @default(uuid()) @db.Uuid
+  providerId      String        @map("provider_id") @db.Uuid
+  categoryId      String        @map("category_id") @db.Uuid
+  name            String        @db.VarChar(160)
+  description     String?       @db.Text
+  durationMinutes Int           @map("duration_minutes")
   price           Int
   capacity        Int
-  bookingMode     BookingMode @default(SHARED_ONLY) @map("booking_mode")
-  isActive        Boolean     @default(true) @map("is_active")
-  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
-  provider        Provider    @relation(fields: [providerId], references: [id], onDelete: Restrict)
-  category        Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  bookingMode     BookingMode   @default(SHARED_ONLY) @map("booking_mode")
+  isActive        Boolean       @default(true) @map("is_active")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  provider        Provider      @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  category        Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  serviceUnits    ServiceUnit[]
   schedules       Schedule[]
 
   @@index([providerId, isActive])
@@ -106,20 +107,38 @@ model Service {
   @@map("services")
 }
 
+model ServiceUnit {
+  id        String     @id @default(uuid()) @db.Uuid
+  serviceId String     @map("service_id") @db.Uuid
+  name      String     @db.VarChar(120)
+  isActive  Boolean    @default(true) @map("is_active")
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  service   Service    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  schedules Schedule[]
+
+  @@unique([id, serviceId])
+  @@index([serviceId, isActive])
+  @@map("service_units")
+}
+
 model Schedule {
-  id          String    @id @default(uuid()) @db.Uuid
-  serviceId   String    @map("service_id") @db.Uuid
-  startTime   DateTime  @map("start_time") @db.Timestamptz(3)
-  endTime     DateTime  @map("end_time") @db.Timestamptz(3)
-  capacity    Int
-  bookedCount Int       @default(0) @map("booked_count")
-  isActive    Boolean   @default(true) @map("is_active")
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-  service     Service   @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  bookings    Booking[]
+  id            String      @id @default(uuid()) @db.Uuid
+  serviceUnitId String      @map("service_unit_id") @db.Uuid
+  serviceId     String      @map("service_id") @db.Uuid
+  startTime     DateTime    @map("start_time") @db.Timestamptz(3)
+  endTime       DateTime    @map("end_time") @db.Timestamptz(3)
+  capacity      Int
+  bookedCount   Int         @default(0) @map("booked_count")
+  isActive      Boolean     @default(true) @map("is_active")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  service       Service     @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  serviceUnit   ServiceUnit @relation(fields: [serviceUnitId, serviceId], references: [id, serviceId], onDelete: Restrict)
+  bookings      Booking[]
 
   @@index([serviceId, startTime, isActive])
+  @@index([serviceUnitId, startTime, isActive])
   @@index([startTime, isActive])
   @@map("schedules")
 }
