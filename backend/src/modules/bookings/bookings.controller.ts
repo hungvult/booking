@@ -29,9 +29,11 @@ import {
 import type { AuthenticatedUser } from "../../common/auth/auth.types";
 import { BookingsService } from "./bookings.service";
 import {
+  BatchBookingResponseDto,
   BookingSummaryDto,
   PaginatedBookingsResponseDto,
 } from "./dto/bookings-response.dto";
+import { CreateBatchBookingDto } from "./dto/create-batch-booking.dto";
 import { CreateBookingDto } from "./dto/create-booking.dto";
 import {
   ListMyBookingsQueryDto,
@@ -66,6 +68,30 @@ export class BookingsController {
     @Body() dto: CreateBookingDto,
   ): Promise<BookingSummaryDto> {
     return this.bookingsService.create(this.requireUserId(user), dto);
+  }
+
+  @Post("batch")
+  @RequirePermissions("booking:create")
+  @ApiOperation({
+    summary:
+      "Atomically create multiple bookings across distinct active schedule slots",
+  })
+  @ApiCreatedResponse({ type: BatchBookingResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      "Invalid payload, duplicate scheduleId, inactive target, past schedule, or disallowed booking mode",
+  })
+  @ApiForbiddenResponse({ description: "Missing booking:create permission" })
+  @ApiNotFoundResponse({ description: "Schedule not found" })
+  @ApiConflictResponse({
+    description:
+      "Insufficient capacity or non-empty slot for exclusive booking",
+  })
+  createBatch(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: CreateBatchBookingDto,
+  ): Promise<BatchBookingResponseDto> {
+    return this.bookingsService.createBatch(this.requireUserId(user), dto);
   }
 
   @Get()
