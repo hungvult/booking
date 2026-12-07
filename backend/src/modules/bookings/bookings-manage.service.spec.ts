@@ -33,6 +33,7 @@ const CUSTOMER_ID = "11111111-1111-4111-8111-111111111111";
 const STAFF_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_STAFF_ID = "88888888-8888-4888-8888-888888888888";
 const SERVICE_ID = "33333333-3333-4333-8333-333333333333";
+const SERVICE_UNIT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SCHEDULE_ID = "44444444-4444-4444-8444-444444444444";
 const BOOKING_ID = "55555555-5555-4555-8555-555555555555";
 const PROVIDER_ID = "66666666-6666-4666-8666-666666666666";
@@ -68,12 +69,18 @@ function makeBookingSummaryRow(
     },
     schedule: {
       id: SCHEDULE_ID,
+      serviceUnitId: SERVICE_UNIT_ID,
       serviceId: SERVICE_ID,
       startTime: PAST_SLOT_START,
       endTime: PAST_SLOT_END,
       capacity: 10,
       bookedCount: 4,
       isActive: false,
+      serviceUnit: {
+        id: SERVICE_UNIT_ID,
+        name: "Default",
+        isActive: false,
+      },
       service: {
         id: SERVICE_ID,
         name: "Morning Strength",
@@ -194,6 +201,7 @@ describe("BookingsService (Staff Queue & Lifecycle)", () => {
         customerId: CUSTOMER_ID.toUpperCase(),
         scheduleId: SCHEDULE_ID.toUpperCase(),
         serviceId: SERVICE_ID.toUpperCase(),
+        serviceUnitId: SERVICE_UNIT_ID.toUpperCase(),
         providerId: PROVIDER_ID.toUpperCase(),
         from,
         to,
@@ -209,6 +217,7 @@ describe("BookingsService (Staff Queue & Lifecycle)", () => {
         },
         schedule: {
           serviceId: SERVICE_ID,
+          serviceUnitId: SERVICE_UNIT_ID,
           service: {
             providerId: PROVIDER_ID,
           },
@@ -235,7 +244,7 @@ describe("BookingsService (Staff Queue & Lifecycle)", () => {
       });
     });
 
-    it("omits empty filter clauses and handles serviceId-only or providerId-only filters", async () => {
+    it("omits empty filter clauses and handles serviceId-only, serviceUnitId-only, or providerId-only filters", async () => {
       mockPrisma.booking.findMany.mockResolvedValue([]);
       mockPrisma.booking.count.mockResolvedValue(0);
 
@@ -260,10 +269,22 @@ describe("BookingsService (Staff Queue & Lifecycle)", () => {
       await service.listManage({
         page: 1,
         limit: 10,
-        providerId: PROVIDER_ID.toUpperCase(),
+        serviceUnitId: SERVICE_UNIT_ID.toUpperCase(),
       });
       expect(mockPrisma.booking.findMany).toHaveBeenNthCalledWith(
         3,
+        expect.objectContaining({
+          where: { schedule: { serviceUnitId: SERVICE_UNIT_ID } },
+        }),
+      );
+
+      await service.listManage({
+        page: 1,
+        limit: 10,
+        providerId: PROVIDER_ID.toUpperCase(),
+      });
+      expect(mockPrisma.booking.findMany).toHaveBeenNthCalledWith(
+        4,
         expect.objectContaining({
           where: { schedule: { service: { providerId: PROVIDER_ID } } },
         }),
