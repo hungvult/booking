@@ -5,6 +5,7 @@ import type {
   CreateProviderPayload,
   CreateSchedulePayload,
   CreateServicePayload,
+  CreateServiceUnitPayload,
   ManageListCategoriesParams,
   ManageListProvidersParams,
   ManageListSchedulesParams,
@@ -16,13 +17,17 @@ import type {
   PublicListSchedulesParams,
   PublicListServicesParams,
   ScheduleSummary,
+  ServiceAvailabilityParams,
+  ServiceAvailabilityResponse,
   ServiceDetail,
   ServiceSummary,
+  ServiceUnit,
   UpdateCatalogStatusPayload,
   UpdateCategoryPayload,
   UpdateProviderPayload,
   UpdateSchedulePayload,
   UpdateServicePayload,
+  UpdateServiceUnitPayload,
 } from "./catalogTypes";
 
 const EXPLICIT_TIMEZONE_ISO_REGEX =
@@ -125,9 +130,21 @@ function normalizeOptionalNullableText(
 }
 
 function normalizeScheduleRangeParams(
-  params?: PublicListSchedulesParams | ManageListSchedulesParams,
+  params?: ManageListSchedulesParams,
 ): Record<string, string | number | boolean> {
-  const cleaned = cleanQueryParams(params);
+  const whitelisted: ManageListSchedulesParams | undefined = params
+    ? {
+        page: params.page,
+        limit: params.limit,
+        serviceId: params.serviceId,
+        serviceUnitId: params.serviceUnitId,
+        providerId: params.providerId,
+        isActive: params.isActive,
+        from: params.from,
+        to: params.to,
+      }
+    : undefined;
+  const cleaned = cleanQueryParams(whitelisted);
   if (typeof cleaned.from === "string") {
     cleaned.from = toExplicitIsoString(cleaned.from);
   }
@@ -160,6 +177,57 @@ export async function listManageServices(
 export async function getPublicServiceById(id: string): Promise<ServiceDetail> {
   const response = await apiClient.get<ServiceDetail>(
     `/services/${encodeURIComponent(id)}`,
+  );
+  return response.data;
+}
+
+export async function getServiceAvailability(
+  serviceId: string,
+  params: ServiceAvailabilityParams,
+): Promise<ServiceAvailabilityResponse> {
+  const response = await apiClient.get<ServiceAvailabilityResponse>(
+    `/services/${encodeURIComponent(serviceId)}/availability`,
+    {
+      params: {
+        from: toExplicitIsoString(params.from),
+        to: toExplicitIsoString(params.to),
+      },
+    },
+  );
+  return response.data;
+}
+
+export async function createServiceUnit(
+  serviceId: string,
+  payload: CreateServiceUnitPayload,
+): Promise<ServiceUnit> {
+  const response = await apiClient.post<ServiceUnit>(
+    `/services/${encodeURIComponent(serviceId)}/units`,
+    { name: payload.name.trim() },
+  );
+  return response.data;
+}
+
+export async function updateServiceUnit(
+  serviceId: string,
+  unitId: string,
+  payload: UpdateServiceUnitPayload,
+): Promise<ServiceUnit> {
+  const response = await apiClient.patch<ServiceUnit>(
+    `/services/${encodeURIComponent(serviceId)}/units/${encodeURIComponent(unitId)}`,
+    { name: payload.name.trim() },
+  );
+  return response.data;
+}
+
+export async function updateServiceUnitStatus(
+  serviceId: string,
+  unitId: string,
+  payload: UpdateCatalogStatusPayload,
+): Promise<ServiceUnit> {
+  const response = await apiClient.patch<ServiceUnit>(
+    `/services/${encodeURIComponent(serviceId)}/units/${encodeURIComponent(unitId)}/status`,
+    { isActive: payload.isActive },
   );
   return response.data;
 }
@@ -386,7 +454,7 @@ export async function createSchedule(
   payload: CreateSchedulePayload,
 ): Promise<ScheduleSummary> {
   const body: CreateSchedulePayload = {
-    serviceId: payload.serviceId,
+    serviceUnitId: payload.serviceUnitId,
     startTime: toExplicitIsoString(payload.startTime),
   };
   if (payload.endTime !== undefined && payload.endTime.trim().length > 0) {

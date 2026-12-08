@@ -63,6 +63,7 @@ export function StaffSchedulesPage() {
   const [providers, setProviders] = useState<Provider[]>([]);
 
   const [serviceFilter, setServiceFilter] = useState(initialServiceId);
+  const [unitFilter, setUnitFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("");
   const [activeFilter, setActiveFilter] = useState<ActiveStatusFilter>("");
   const [fromLocal, setFromLocal] = useState("");
@@ -79,6 +80,7 @@ export function StaffSchedulesPage() {
 
   const [createServiceSelection, setCreateServiceSelection] =
     useState(initialServiceId);
+  const [createUnitSelection, setCreateUnitSelection] = useState("");
   const [createStartLocal, setCreateStartLocal] = useState(() =>
     toDateTimeLocalInput(nextUpcomingWholeHourMs(Date.now(), 24)),
   );
@@ -154,6 +156,40 @@ export function StaffSchedulesPage() {
     [creatableServices, effectiveCreateServiceId],
   );
 
+  const activeUnitsForCreate = useMemo(
+    () =>
+      selectedCreateService?.serviceUnits.filter((unit) => unit.isActive) ?? [],
+    [selectedCreateService],
+  );
+
+  const effectiveCreateUnitId = activeUnitsForCreate.some(
+    (unit) => unit.id === createUnitSelection,
+  )
+    ? createUnitSelection
+    : (activeUnitsForCreate[0]?.id ?? "");
+
+  const filterUnitOptions = useMemo(() => {
+    if (serviceFilter) {
+      const target = services.find((service) => service.id === serviceFilter);
+      return (target?.serviceUnits ?? []).map((unit) => ({
+        id: unit.id,
+        label: unit.name,
+      }));
+    }
+    return services.flatMap((service) =>
+      service.serviceUnits.map((unit) => ({
+        id: unit.id,
+        label: `${unit.name} (${service.name})`,
+      })),
+    );
+  }, [serviceFilter, services]);
+
+  const effectiveUnitFilter = filterUnitOptions.some(
+    (unit) => unit.id === unitFilter,
+  )
+    ? unitFilter
+    : "";
+
   const autoCalculatedEndIso = useMemo(
     () =>
       selectedCreateService
@@ -185,6 +221,7 @@ export function StaffSchedulesPage() {
     dateFilterError === null
       ? JSON.stringify({
           serviceId: serviceFilter,
+          serviceUnitId: effectiveUnitFilter,
           providerId: providerFilter,
           isActive: isActiveParam ?? null,
           from: fromLocal.trim(),
@@ -203,6 +240,7 @@ export function StaffSchedulesPage() {
 
     void listManageSchedules({
       serviceId: serviceFilter || undefined,
+      serviceUnitId: effectiveUnitFilter || undefined,
       providerId: providerFilter || undefined,
       isActive: isActiveParam,
       from: fromLocal.trim() || undefined,
@@ -233,6 +271,7 @@ export function StaffSchedulesPage() {
       cancelled = true;
     };
   }, [
+    effectiveUnitFilter,
     fromLocal,
     isActiveParam,
     page,
@@ -251,6 +290,7 @@ export function StaffSchedulesPage() {
 
   const hasFilters = Boolean(
     serviceFilter ||
+    effectiveUnitFilter ||
     providerFilter ||
     activeFilter ||
     fromLocal.trim() ||
@@ -259,6 +299,7 @@ export function StaffSchedulesPage() {
 
   const resetFilters = () => {
     setServiceFilter("");
+    setUnitFilter("");
     setProviderFilter("");
     setActiveFilter("");
     setFromLocal("");
@@ -274,6 +315,11 @@ export function StaffSchedulesPage() {
 
     if (!selectedCreateService) {
       setCreateValidationError("Select an active service.");
+      return;
+    }
+
+    if (!effectiveCreateUnitId) {
+      setCreateValidationError("Select an active unit.");
       return;
     }
 
@@ -311,7 +357,7 @@ export function StaffSchedulesPage() {
     setIsCreating(true);
     try {
       await createSchedule({
-        serviceId: selectedCreateService.id,
+        serviceUnitId: effectiveCreateUnitId,
         startTime: createStartLocal,
         endTime: trimmedEnd || undefined,
         capacity,
@@ -444,7 +490,7 @@ export function StaffSchedulesPage() {
           className="mt-4 space-y-4"
         >
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1.5 sm:col-span-2">
+            <div className="space-y-1.5">
               <label
                 htmlFor="create-slot-service"
                 className="block text-[13px] font-medium text-[var(--ink-primary)]"
@@ -454,9 +500,10 @@ export function StaffSchedulesPage() {
               <select
                 id="create-slot-service"
                 value={effectiveCreateServiceId}
-                onChange={(event) =>
-                  setCreateServiceSelection(event.target.value)
-                }
+                onChange={(event) => {
+                  setCreateServiceSelection(event.target.value);
+                  setCreateUnitSelection("");
+                }}
                 className="min-h-[38px] w-full rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--ink-primary)]"
               >
                 {creatableServices.length === 0 ? (
@@ -466,6 +513,32 @@ export function StaffSchedulesPage() {
                     <option key={service.id} value={service.id}>
                       {service.name} ({service.durationMinutes} min,{" "}
                       {service.capacity} seats)
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="create-slot-unit"
+                className="block text-[13px] font-medium text-[var(--ink-primary)]"
+              >
+                Unit
+              </label>
+              <select
+                id="create-slot-unit"
+                value={effectiveCreateUnitId}
+                disabled={activeUnitsForCreate.length === 0}
+                onChange={(event) => setCreateUnitSelection(event.target.value)}
+                className="min-h-[38px] w-full rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:bg-[var(--bg-ground)] disabled:opacity-70"
+              >
+                {activeUnitsForCreate.length === 0 ? (
+                  <option value="">No active units</option>
+                ) : (
+                  activeUnitsForCreate.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.name}
                     </option>
                   ))
                 )}
@@ -546,9 +619,20 @@ export function StaffSchedulesPage() {
             </div>
           </div>
 
+          {selectedCreateService && activeUnitsForCreate.length === 0 && (
+            <p className="rounded-[4px] border border-[var(--ochre-border)] bg-[var(--ochre-soft)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--ochre)]">
+              No active units for this service. Add or activate a unit before
+              opening slots.
+            </p>
+          )}
+
           <button
             type="submit"
-            disabled={isCreating || creatableServices.length === 0}
+            disabled={
+              isCreating ||
+              creatableServices.length === 0 ||
+              !effectiveCreateUnitId
+            }
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-4 text-[14px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
           >
             <CalendarPlus size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -568,6 +652,7 @@ export function StaffSchedulesPage() {
                 Edit slot: {editingSlot.service.name}
               </h2>
               <p className="mt-0.5 text-[13px] text-[var(--ink-muted)]">
+                {editingSlot.serviceUnit.name},{" "}
                 {editingSlot.service.provider.name}
               </p>
             </div>
@@ -688,7 +773,7 @@ export function StaffSchedulesPage() {
       )}
 
       <section className="rounded-[6px] border border-[var(--border-rule)] bg-[var(--bg-surface)] p-4 sm:p-5">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-7">
           <div className="space-y-1.5">
             <label
               htmlFor="schedule-filter-service"
@@ -701,6 +786,7 @@ export function StaffSchedulesPage() {
               value={serviceFilter}
               onChange={(event) => {
                 setServiceFilter(event.target.value);
+                setUnitFilter("");
                 setPage(1);
               }}
               className="min-h-[38px] w-full rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--ink-primary)]"
@@ -709,6 +795,31 @@ export function StaffSchedulesPage() {
               {services.map((service) => (
                 <option key={service.id} value={service.id}>
                   {service.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="schedule-filter-unit"
+              className="block text-[12px] font-medium text-[var(--ink-muted)]"
+            >
+              Filter by unit
+            </label>
+            <select
+              id="schedule-filter-unit"
+              value={effectiveUnitFilter}
+              onChange={(event) => {
+                setUnitFilter(event.target.value);
+                setPage(1);
+              }}
+              className="min-h-[38px] w-full rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-surface)] px-3 text-[14px] text-[var(--ink-primary)]"
+            >
+              <option value="">All units</option>
+              {filterUnitOptions.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.label}
                 </option>
               ))}
             </select>
@@ -866,6 +977,9 @@ export function StaffSchedulesPage() {
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-[var(--ink-primary)]">
                         {slot.service.name}
+                      </p>
+                      <p className="mt-0.5 text-[12px] font-medium text-[var(--ink-primary)]">
+                        {slot.serviceUnit.name}
                       </p>
                       <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
                         {slot.service.provider.name}

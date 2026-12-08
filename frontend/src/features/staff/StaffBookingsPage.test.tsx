@@ -82,12 +82,18 @@ function makeBooking(overrides: Partial<BookingSummary> = {}): BookingSummary {
     ...overrides,
     schedule: {
       id: "sch-1",
+      serviceUnitId: "unit-1",
       serviceId: "svc-1",
       startTime,
       endTime,
       capacity: 6,
       bookedCount: 2,
       isActive: true,
+      serviceUnit: {
+        id: "unit-1",
+        name: "Studio A",
+        isActive: true,
+      },
       ...overrides.schedule,
       service: {
         id: "svc-1",
@@ -138,6 +144,16 @@ function makeService(id: string, name: string): ServiceSummary {
       slug: "yoga",
       isActive: true,
     },
+    serviceUnits: [
+      {
+        id: "unit-1",
+        serviceId: id,
+        name: "Studio A",
+        isActive: true,
+        createdAt: "2027-01-01T00:00:00.000Z",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+      },
+    ],
     createdAt: "2027-01-01T00:00:00.000Z",
     updatedAt: "2027-01-01T00:00:00.000Z",
   };
@@ -223,12 +239,18 @@ describe("StaffBookingsPage", () => {
         },
         schedule: {
           id: "sch-2",
+          serviceUnitId: "unit-2",
           serviceId: "svc-2",
           startTime: "2027-02-11T14:00:00.000Z",
           endTime: "2027-02-11T15:00:00.000Z",
           capacity: 4,
           bookedCount: 0,
           isActive: true,
+          serviceUnit: {
+            id: "unit-2",
+            name: "Loft 1",
+            isActive: true,
+          },
           service: {
             id: "svc-2",
             name: "Sound Bath",
@@ -520,12 +542,18 @@ describe("StaffBookingsPage", () => {
       status: "PENDING",
       schedule: {
         id: "sch-past",
+        serviceUnitId: "unit-1",
         serviceId: "svc-1",
         startTime: "2020-01-01T08:00:00.000Z",
         endTime: "2020-01-01T09:00:00.000Z",
         capacity: 6,
         bookedCount: 2,
         isActive: true,
+        serviceUnit: {
+          id: "unit-1",
+          name: "Studio A",
+          isActive: true,
+        },
         service: {
           id: "svc-1",
           name: "Past Session",

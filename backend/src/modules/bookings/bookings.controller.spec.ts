@@ -31,6 +31,7 @@ describe("BookingsController", () => {
 
   let bookingsService: {
     create: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
+    createBatch: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
     listMine: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
     findMineById: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
     cancelMine: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
@@ -46,6 +47,7 @@ describe("BookingsController", () => {
   beforeEach(() => {
     bookingsService = {
       create: jest.fn(async () => ({})),
+      createBatch: jest.fn(async () => ({})),
       listMine: jest.fn(async () => ({})),
       findMineById: jest.fn(async () => ({})),
       cancelMine: jest.fn(async () => ({})),
@@ -85,6 +87,7 @@ describe("BookingsController", () => {
 
     const expectedPermissions: Record<
       | "create"
+      | "createBatch"
       | "listMine"
       | "findMineById"
       | "cancelMine"
@@ -97,6 +100,7 @@ describe("BookingsController", () => {
       string[]
     > = {
       create: ["booking:create"],
+      createBatch: ["booking:create"],
       listMine: ["booking:read_own"],
       findMineById: ["booking:read_own"],
       cancelMine: ["booking:cancel_own"],
@@ -133,6 +137,8 @@ describe("BookingsController", () => {
     const routeExpectations: Array<
       [keyof BookingsController, RequestMethod, string]
     > = [
+      ["create", RequestMethod.POST, "/"],
+      ["createBatch", RequestMethod.POST, "batch"],
       ["listManage", RequestMethod.GET, "/"],
       ["listMine", RequestMethod.GET, "me"],
       ["findMineById", RequestMethod.GET, "me/:id"],
@@ -148,6 +154,15 @@ describe("BookingsController", () => {
       expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(httpMethod);
       expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe(path);
     }
+
+    const batchApiResponses = Reflect.getMetadata(
+      "swagger/apiResponse",
+      getHandler("createBatch"),
+    ) as Record<string, unknown> | undefined;
+    expect(batchApiResponses).toBeDefined();
+    expect(Object.keys(batchApiResponses ?? {})).toEqual(
+      expect.arrayContaining(["201", "400", "403", "404", "409"]),
+    );
 
     for (const method of [
       "confirmByStaff",
@@ -186,6 +201,11 @@ describe("BookingsController", () => {
       controller.create(undefined, { scheduleId, quantity: 1 }),
     );
     expectUnauthorized(() =>
+      controller.createBatch(undefined, {
+        items: [{ scheduleId, quantity: 1 }],
+      }),
+    );
+    expectUnauthorized(() =>
       controller.listMine(undefined, { page: 1, limit: 10 }),
     );
     expectUnauthorized(() => controller.findMineById(undefined, bookingId));
@@ -196,6 +216,7 @@ describe("BookingsController", () => {
     expectUnauthorized(() => controller.cancelByStaff(undefined, bookingId));
 
     expect(bookingsService.create).not.toHaveBeenCalled();
+    expect(bookingsService.createBatch).not.toHaveBeenCalled();
     expect(bookingsService.listMine).not.toHaveBeenCalled();
     expect(bookingsService.findMineById).not.toHaveBeenCalled();
     expect(bookingsService.cancelMine).not.toHaveBeenCalled();
@@ -219,6 +240,19 @@ describe("BookingsController", () => {
     expect(bookingsService.create).toHaveBeenCalledWith(
       customerUser.id,
       createDto,
+    );
+
+    const batchDto = {
+      items: [createDto],
+    };
+    const batchResult = { bookings: [createResult], totalAmount: 300_000 };
+    bookingsService.createBatch.mockResolvedValueOnce(batchResult);
+    await expect(
+      controller.createBatch(customerUser, batchDto),
+    ).resolves.toEqual(batchResult);
+    expect(bookingsService.createBatch).toHaveBeenCalledWith(
+      customerUser.id,
+      batchDto,
     );
 
     const listQuery = { page: 1, limit: 10 };

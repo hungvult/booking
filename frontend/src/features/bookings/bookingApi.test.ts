@@ -12,6 +12,7 @@ import {
   cancelMyBooking,
   completeBooking,
   confirmBooking,
+  createBatchBooking,
   createBooking,
   getBookingsReport,
   getManageBookingById,
@@ -23,6 +24,7 @@ import {
   toUtcDayStartIso,
 } from "./bookingApi";
 import type {
+  BatchBookingResponse,
   BookingSummary,
   BookingsReportResponse,
   ManageListBookingsQuery,
@@ -76,12 +78,18 @@ function makeBookingSummary(
     },
     schedule: {
       id: "sch-1",
+      serviceUnitId: "unit-1",
       serviceId: "svc-1",
       startTime: "2027-01-12T09:00:00.000Z",
       endTime: "2027-01-12T10:00:00.000Z",
       capacity: 10,
       bookedCount: 2,
       isActive: true,
+      serviceUnit: {
+        id: "unit-1",
+        name: "Default",
+        isActive: true,
+      },
       service: {
         id: "svc-1",
         name: "Morning Strength",
@@ -162,6 +170,40 @@ describe("bookingApi", () => {
       });
     });
 
+    it("posts POST /bookings/batch with normalized items", async () => {
+      const captured: { method?: string; url?: string; body?: unknown } = {};
+      const expected: BatchBookingResponse = {
+        bookings: [makeBookingSummary()],
+        totalAmount: 300000,
+      };
+
+      apiClient.defaults.adapter = async (config) => {
+        captured.method = config.method;
+        captured.url = config.url;
+        captured.body = parseBody(config.data);
+        return makeResponse(config, 201, expected);
+      };
+
+      const result = await createBatchBooking({
+        items: [
+          { scheduleId: "sch-1", quantity: 2.9, isExclusive: false },
+          { scheduleId: "sch-2", quantity: 1 },
+        ],
+      });
+
+      expect(result).toEqual(expected);
+      expect(captured).toEqual({
+        method: "post",
+        url: "/bookings/batch",
+        body: {
+          items: [
+            { scheduleId: "sch-1", quantity: 2, isExclusive: false },
+            { scheduleId: "sch-2", quantity: 1 },
+          ],
+        },
+      });
+    });
+
     it("requests GET /bookings/me with cleaned params, explicit ISO dates, and limit clamped 1..50", async () => {
       const captured: { url?: string; params?: unknown } = {};
       const payload: PaginatedResponse<BookingSummary> = {
@@ -235,6 +277,7 @@ describe("bookingApi", () => {
         to: toUtcDayEndIso("2027-01-31"),
         customerId: "cust-1",
         serviceId: "svc-1",
+        serviceUnitId: "unit-1",
         providerId: "prov-1",
         scheduleId: "   ",
         search: "should-never-be-sent",
@@ -251,6 +294,7 @@ describe("bookingApi", () => {
         to: "2027-01-31T23:59:59.999Z",
         customerId: "cust-1",
         serviceId: "svc-1",
+        serviceUnitId: "unit-1",
         providerId: "prov-1",
         page: 2,
         limit: 20,

@@ -38,6 +38,17 @@ export class BookingCategoryRefDto {
   isActive!: boolean;
 }
 
+export class BookingServiceUnitRefDto {
+  @ApiProperty({ format: "uuid" })
+  id!: string;
+
+  @ApiProperty({ example: "Default" })
+  name!: string;
+
+  @ApiProperty({ example: true })
+  isActive!: boolean;
+}
+
 export class BookingServiceRefDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
@@ -69,6 +80,9 @@ export class BookingScheduleRefDto {
   id!: string;
 
   @ApiProperty({ format: "uuid" })
+  serviceUnitId!: string;
+
+  @ApiProperty({ format: "uuid" })
   serviceId!: string;
 
   @ApiProperty({ type: String, format: "date-time" })
@@ -85,6 +99,9 @@ export class BookingScheduleRefDto {
 
   @ApiProperty({ example: true })
   isActive!: boolean;
+
+  @ApiProperty({ type: () => BookingServiceUnitRefDto })
+  serviceUnit!: BookingServiceUnitRefDto;
 
   @ApiProperty({ type: () => BookingServiceRefDto })
   service!: BookingServiceRefDto;
@@ -144,6 +161,14 @@ export class BookingSummaryDto {
 
   @ApiProperty({ type: () => BookingScheduleRefDto })
   schedule!: BookingScheduleRefDto;
+}
+
+export class BatchBookingResponseDto {
+  @ApiProperty({ type: () => BookingSummaryDto, isArray: true })
+  bookings!: BookingSummaryDto[];
+
+  @ApiProperty({ type: "integer", format: "int64", example: 450000 })
+  totalAmount!: number;
 }
 
 export class PaginatedBookingsResponseDto {

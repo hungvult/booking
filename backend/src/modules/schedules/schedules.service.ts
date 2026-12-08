@@ -16,7 +16,10 @@ import {
   parseIsoTimestamp,
   resolveUtcDateRange,
 } from "../../common/utils/date-range.util";
-import { isPrismaRecordNotFoundError } from "../../common/utils/prisma-error.util";
+import {
+  isPostgresExclusionViolationError,
+  isPrismaRecordNotFoundError,
+} from "../../common/utils/prisma-error.util";
 import {
   computeRemainingSeats,
   computeScheduleAvailability,
@@ -34,6 +37,7 @@ import { UpdateScheduleDto } from "./dto/update-schedule.dto";
 
 const SCHEDULE_SELECT = {
   id: true,
+  serviceUnitId: true,
   serviceId: true,
   startTime: true,
   endTime: true,
@@ -42,6 +46,13 @@ const SCHEDULE_SELECT = {
   isActive: true,
   createdAt: true,
   updatedAt: true,
+  serviceUnit: {
+    select: {
+      id: true,
+      name: true,
+      isActive: true,
+    },
+  },
   service: {
     select: {
       id: true,
@@ -71,6 +82,7 @@ const SCHEDULE_SELECT = {
 
 interface ScheduleRow {
   id: string;
+  serviceUnitId: string;
   serviceId: string;
   startTime: Date;
   endTime: Date;
@@ -79,6 +91,11 @@ interface ScheduleRow {
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
+  serviceUnit: {
+    id: string;
+    name: string;
+    isActive: boolean;
+  };
   service: {
     id: string;
     name: string;
@@ -118,12 +135,13 @@ export class SchedulesService {
     return this.listWithFilter(query, false);
   }
 
-  /** Returns an active schedule slot by ID if its service, provider, and category are active. */
+  /** Returns an active schedule slot by ID if its unit, service, provider, and category are active. */
   async findPublicById(id: string): Promise<ScheduleSummaryDto> {
     const row = await this.prisma.schedule.findFirst({
       where: {
         id: id.toLowerCase(),
         isActive: true,
+        serviceUnit: { isActive: true },
         service: {
           isActive: true,
           provider: { isActive: true },
@@ -140,42 +158,54 @@ export class SchedulesService {
   }
 
   /**
-   * Creates a discrete schedule slot for an active service. Defaults `endTime` from
-   * `service.durationMinutes` and `capacity` from `service.capacity`, permitting parallel slots.
+   * Creates a discrete schedule slot for an active ServiceUnit. Defaults `endTime` from
+   * `service.durationMinutes` and `capacity` from `service.capacity`, enforcing per-unit non-overlap.
    */
   async create(dto: CreateScheduleDto): Promise<ScheduleSummaryDto> {
-    const serviceId = dto.serviceId.toLowerCase();
-    const service = await this.prisma.service.findUnique({
-      where: { id: serviceId },
+    const serviceUnitId = dto.serviceUnitId.toLowerCase();
+    const unit = await this.prisma.serviceUnit.findUnique({
+      where: { id: serviceUnitId },
       select: {
         id: true,
-        durationMinutes: true,
-        capacity: true,
         isActive: true,
-        provider: { select: { isActive: true } },
-        category: { select: { isActive: true } },
+        service: {
+          select: {
+            id: true,
+            durationMinutes: true,
+            capacity: true,
+            isActive: true,
+            provider: { select: { isActive: true } },
+            category: { select: { isActive: true } },
+          },
+        },
       },
     });
 
-    if (!service) {
+    if (!unit) {
       throw new NotFoundException({
-        code: "SERVICE_NOT_FOUND",
-        message: "Service not found",
+        code: "SERVICE_UNIT_NOT_FOUND",
+        message: "Service unit not found",
       });
     }
-    if (!service.isActive) {
+    if (!unit.isActive) {
+      throw new BadRequestException({
+        code: "INACTIVE_SERVICE_UNIT",
+        message: "Cannot create schedule for an inactive service unit",
+      });
+    }
+    if (!unit.service.isActive) {
       throw new BadRequestException({
         code: "INACTIVE_SERVICE",
         message: "Cannot create schedule for an inactive service",
       });
     }
-    if (!service.provider.isActive) {
+    if (!unit.service.provider.isActive) {
       throw new BadRequestException({
         code: "INACTIVE_PROVIDER",
         message: "Cannot create schedule for an inactive provider",
       });
     }
-    if (!service.category.isActive) {
+    if (!unit.service.category.isActive) {
       throw new BadRequestException({
         code: "INACTIVE_CATEGORY",
         message: "Cannot create schedule under an inactive category",
@@ -186,23 +216,31 @@ export class SchedulesService {
     const endTime =
       dto.endTime !== undefined
         ? parseIsoTimestamp(dto.endTime, "endTime")
-        : new Date(startTime.getTime() + service.durationMinutes * 60_000);
+        : new Date(startTime.getTime() + unit.service.durationMinutes * 60_000);
 
     this.assertEndAfterStart(startTime, endTime);
 
-    const created = await this.prisma.schedule.create({
-      data: {
-        serviceId,
-        startTime,
-        endTime,
-        capacity: dto.capacity ?? service.capacity,
-        bookedCount: 0,
-        isActive: true,
-      },
-      select: SCHEDULE_SELECT,
-    });
+    try {
+      const created = await this.prisma.schedule.create({
+        data: {
+          serviceUnitId,
+          serviceId: unit.service.id,
+          startTime,
+          endTime,
+          capacity: dto.capacity ?? unit.service.capacity,
+          bookedCount: 0,
+          isActive: true,
+        },
+        select: SCHEDULE_SELECT,
+      });
 
-    return this.toSummaryDto(created);
+      return this.toSummaryDto(created);
+    } catch (error: unknown) {
+      if (isPostgresExclusionViolationError(error)) {
+        throw this.overlapConflict();
+      }
+      throw error;
+    }
   }
 
   /** Updates mutable schedule windows and capacity under row lock (`capacity >= bookedCount`). */
@@ -212,100 +250,110 @@ export class SchedulesService {
   ): Promise<ScheduleSummaryDto> {
     const targetId = id.toLowerCase();
 
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw<
-        Array<{ id: string }>
-      >`SELECT id FROM schedules WHERE id = ${targetId}::uuid FOR UPDATE`;
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw<
+          Array<{ id: string }>
+        >`SELECT id FROM schedules WHERE id = ${targetId}::uuid FOR UPDATE`;
 
-      const existing = await tx.schedule.findUnique({
-        where: { id: targetId },
-        select: {
-          id: true,
-          startTime: true,
-          endTime: true,
-          capacity: true,
-          bookedCount: true,
-        },
-      });
-
-      if (!existing) {
-        throw this.notFound();
-      }
-
-      const nextStartTime =
-        dto.startTime !== undefined
-          ? parseIsoTimestamp(dto.startTime, "startTime")
-          : existing.startTime;
-      const nextEndTime =
-        dto.endTime !== undefined
-          ? parseIsoTimestamp(dto.endTime, "endTime")
-          : existing.endTime;
-
-      this.assertEndAfterStart(nextStartTime, nextEndTime);
-
-      const isTimeChanged =
-        nextStartTime.getTime() !== existing.startTime.getTime() ||
-        nextEndTime.getTime() !== existing.endTime.getTime();
-      if (isTimeChanged) {
-        const anyBooking = await tx.booking.findFirst({
-          where: { scheduleId: targetId },
-          select: { id: true },
-        });
-        if (anyBooking) {
-          throw new ConflictException({
-            code: "SCHEDULE_HAS_BOOKINGS",
-            message: "Cannot modify schedule time window when bookings exist",
-          });
-        }
-      }
-
-      const isCapacityChanged =
-        dto.capacity !== undefined && dto.capacity !== existing.capacity;
-      if (isCapacityChanged) {
-        const exclusiveBooking = await tx.booking.findFirst({
-          where: {
-            scheduleId: targetId,
-            isExclusive: true,
-            status: {
-              in: [
-                BookingStatus.PENDING,
-                BookingStatus.CONFIRMED,
-                BookingStatus.COMPLETED,
-              ],
-            },
+        const existing = await tx.schedule.findUnique({
+          where: { id: targetId },
+          select: {
+            id: true,
+            startTime: true,
+            endTime: true,
+            capacity: true,
+            bookedCount: true,
           },
-          select: { id: true },
         });
-        if (exclusiveBooking) {
-          throw new ConflictException({
-            code: "EXCLUSIVE_BOOKING_EXISTS",
-            message: "Cannot modify capacity when an exclusive booking exists",
+
+        if (!existing) {
+          throw this.notFound();
+        }
+
+        const nextStartTime =
+          dto.startTime !== undefined
+            ? parseIsoTimestamp(dto.startTime, "startTime")
+            : existing.startTime;
+        const nextEndTime =
+          dto.endTime !== undefined
+            ? parseIsoTimestamp(dto.endTime, "endTime")
+            : existing.endTime;
+
+        this.assertEndAfterStart(nextStartTime, nextEndTime);
+
+        const isTimeChanged =
+          nextStartTime.getTime() !== existing.startTime.getTime() ||
+          nextEndTime.getTime() !== existing.endTime.getTime();
+        if (isTimeChanged) {
+          const anyBooking = await tx.booking.findFirst({
+            where: { scheduleId: targetId },
+            select: { id: true },
+          });
+          if (anyBooking) {
+            throw new ConflictException({
+              code: "SCHEDULE_HAS_BOOKINGS",
+              message: "Cannot modify schedule time window when bookings exist",
+            });
+          }
+        }
+
+        const isCapacityChanged =
+          dto.capacity !== undefined && dto.capacity !== existing.capacity;
+        if (isCapacityChanged) {
+          const exclusiveBooking = await tx.booking.findFirst({
+            where: {
+              scheduleId: targetId,
+              isExclusive: true,
+              status: {
+                in: [
+                  BookingStatus.PENDING,
+                  BookingStatus.CONFIRMED,
+                  BookingStatus.COMPLETED,
+                ],
+              },
+            },
+            select: { id: true },
+          });
+          if (exclusiveBooking) {
+            throw new ConflictException({
+              code: "EXCLUSIVE_BOOKING_EXISTS",
+              message:
+                "Cannot modify capacity when an exclusive booking exists",
+            });
+          }
+        }
+
+        if (dto.capacity !== undefined && dto.capacity < existing.bookedCount) {
+          throw new BadRequestException({
+            code: "CAPACITY_BELOW_BOOKED",
+            message: "Schedule capacity cannot be less than bookedCount",
           });
         }
-      }
 
-      if (dto.capacity !== undefined && dto.capacity < existing.bookedCount) {
-        throw new BadRequestException({
-          code: "CAPACITY_BELOW_BOOKED",
-          message: "Schedule capacity cannot be less than bookedCount",
+        const updated = await tx.schedule.update({
+          where: { id: targetId },
+          data: {
+            ...(dto.startTime !== undefined
+              ? { startTime: nextStartTime }
+              : {}),
+            ...(dto.endTime !== undefined ? { endTime: nextEndTime } : {}),
+            ...(dto.capacity !== undefined ? { capacity: dto.capacity } : {}),
+          },
+          select: SCHEDULE_SELECT,
         });
-      }
 
-      const updated = await tx.schedule.update({
-        where: { id: targetId },
-        data: {
-          ...(dto.startTime !== undefined ? { startTime: nextStartTime } : {}),
-          ...(dto.endTime !== undefined ? { endTime: nextEndTime } : {}),
-          ...(dto.capacity !== undefined ? { capacity: dto.capacity } : {}),
-        },
-        select: SCHEDULE_SELECT,
+        return this.toSummaryDto(updated);
       });
-
-      return this.toSummaryDto(updated);
-    });
+    } catch (error: unknown) {
+      if (isPostgresExclusionViolationError(error)) {
+        throw this.overlapConflict();
+      }
+      throw error;
+    }
   }
 
-  /** Soft-activates or deactivates a schedule slot (blocks new bookings only). */
+  /** Soft-activates or deactivates a schedule slot, enforcing active unit and overlap checks on activation. */
   async updateStatus(
     id: string,
     dto: UpdateCatalogStatusDto,
@@ -313,13 +361,37 @@ export class SchedulesService {
     const targetId = id.toLowerCase();
 
     try {
-      const updated = await this.prisma.schedule.update({
-        where: { id: targetId },
-        data: { isActive: dto.isActive },
-        select: SCHEDULE_SELECT,
+      return await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.schedule.findUnique({
+          where: { id: targetId },
+          select: {
+            id: true,
+            serviceUnit: { select: { isActive: true } },
+          },
+        });
+
+        if (!existing) {
+          throw this.notFound();
+        }
+
+        if (dto.isActive === true && !existing.serviceUnit.isActive) {
+          throw new BadRequestException({
+            code: "INACTIVE_SERVICE_UNIT",
+            message: "Cannot activate schedule for an inactive service unit",
+          });
+        }
+
+        const updated = await tx.schedule.update({
+          where: { id: targetId },
+          data: { isActive: dto.isActive },
+          select: SCHEDULE_SELECT,
+        });
+        return this.toSummaryDto(updated);
       });
-      return this.toSummaryDto(updated);
     } catch (error: unknown) {
+      if (isPostgresExclusionViolationError(error)) {
+        throw this.overlapConflict();
+      }
       if (isPrismaRecordNotFoundError(error)) {
         throw this.notFound();
       }
@@ -362,11 +434,14 @@ export class SchedulesService {
 
     const where: Prisma.ScheduleWhereInput = {
       ...(publicOnly
-        ? { isActive: true }
+        ? { isActive: true, serviceUnit: { isActive: true } }
         : query.isActive !== undefined
           ? { isActive: query.isActive }
           : {}),
       ...(query.serviceId ? { serviceId: query.serviceId.toLowerCase() } : {}),
+      ...(query.serviceUnitId
+        ? { serviceUnitId: query.serviceUnitId.toLowerCase() }
+        : {}),
       ...(startTimeFilter ? { startTime: startTimeFilter } : {}),
       ...(Object.keys(serviceRelationFilter).length > 0
         ? { service: serviceRelationFilter }
@@ -397,6 +472,7 @@ export class SchedulesService {
   private toSummaryDto(row: ScheduleRow): ScheduleSummaryDto {
     return {
       id: row.id,
+      serviceUnitId: row.serviceUnitId,
       serviceId: row.serviceId,
       startTime: row.startTime,
       endTime: row.endTime,
@@ -409,6 +485,7 @@ export class SchedulesService {
         row.capacity,
         row.bookedCount,
       ),
+      serviceUnit: row.serviceUnit,
       service: row.service,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -422,6 +499,13 @@ export class SchedulesService {
         message: "endTime must be after startTime",
       });
     }
+  }
+
+  private overlapConflict(): ConflictException {
+    return new ConflictException({
+      code: "SCHEDULE_OVERLAP",
+      message: "Schedule overlaps an existing active slot in this unit",
+    });
   }
 
   private notFound(): NotFoundException {

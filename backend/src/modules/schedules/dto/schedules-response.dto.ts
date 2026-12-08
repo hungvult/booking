@@ -54,9 +54,23 @@ export class ScheduleServiceRefDto {
   category!: ScheduleCategoryRefDto;
 }
 
+export class ScheduleServiceUnitRefDto {
+  @ApiProperty({ format: "uuid" })
+  id!: string;
+
+  @ApiProperty({ example: "Default" })
+  name!: string;
+
+  @ApiProperty({ example: true })
+  isActive!: boolean;
+}
+
 export class ScheduleSummaryDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
+
+  @ApiProperty({ format: "uuid" })
+  serviceUnitId!: string;
 
   @ApiProperty({ format: "uuid" })
   serviceId!: string;
@@ -81,6 +95,9 @@ export class ScheduleSummaryDto {
 
   @ApiProperty({ enum: ["OPEN", "FULL", "DISABLED"] })
   availability!: ScheduleAvailability;
+
+  @ApiProperty({ type: () => ScheduleServiceUnitRefDto })
+  serviceUnit!: ScheduleServiceUnitRefDto;
 
   @ApiProperty({ type: () => ScheduleServiceRefDto })
   service!: ScheduleServiceRefDto;

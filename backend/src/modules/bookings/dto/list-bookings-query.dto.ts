@@ -35,6 +35,11 @@ export class ManageListBookingsQueryDto extends ListMyBookingsQueryDto {
   @ApiPropertyOptional({ format: "uuid" })
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsUUID()
+  serviceUnitId?: string;
+
+  @ApiPropertyOptional({ format: "uuid" })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsUUID()
   providerId?: string;
 
   @ApiPropertyOptional({ format: "uuid" })

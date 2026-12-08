@@ -98,6 +98,24 @@ const SERVICES: ServiceSummary[] = [
       slug: "fitness",
       isActive: true,
     },
+    serviceUnits: [
+      {
+        id: "unit-1",
+        serviceId: "svc-1",
+        name: "Default",
+        isActive: true,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        id: "unit-1b",
+        serviceId: "svc-1",
+        name: "Inactive Bay",
+        isActive: false,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
   },
@@ -125,6 +143,16 @@ const SERVICES: ServiceSummary[] = [
       slug: "fitness",
       isActive: true,
     },
+    serviceUnits: [
+      {
+        id: "unit-2",
+        serviceId: "svc-2",
+        name: "Studio 2",
+        isActive: true,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
   },
@@ -133,6 +161,7 @@ const SERVICES: ServiceSummary[] = [
 const SCHEDULES: ScheduleSummary[] = [
   {
     id: "sch-empty",
+    serviceUnitId: "unit-1",
     serviceId: "svc-1",
     startTime: "2027-01-10T09:00:00.000Z",
     endTime: "2027-01-10T10:00:00.000Z",
@@ -141,6 +170,11 @@ const SCHEDULES: ScheduleSummary[] = [
     remainingSeats: 12,
     isActive: true,
     availability: "OPEN",
+    serviceUnit: {
+      id: "unit-1",
+      name: "Default",
+      isActive: true,
+    },
     service: {
       id: "svc-1",
       name: "Morning Strength",
@@ -161,6 +195,7 @@ const SCHEDULES: ScheduleSummary[] = [
   },
   {
     id: "sch-booked",
+    serviceUnitId: "unit-2",
     serviceId: "svc-2",
     startTime: "2027-01-11T14:00:00.000Z",
     endTime: "2027-01-11T15:30:00.000Z",
@@ -169,6 +204,11 @@ const SCHEDULES: ScheduleSummary[] = [
     remainingSeats: 5,
     isActive: true,
     availability: "OPEN",
+    serviceUnit: {
+      id: "unit-2",
+      name: "Studio 2",
+      isActive: true,
+    },
     service: {
       id: "svc-2",
       name: "Evening Pilates",
@@ -333,6 +373,15 @@ describe("StaffSchedulesPage", () => {
       expect(lastScheduleReq?.params?.from).toMatch(EXPLICIT_ISO_REGEX);
     });
 
+    // Unit filter sends serviceUnitId
+    await user.selectOptions(screen.getByLabelText("Filter by unit"), "unit-1");
+    await waitFor(() => {
+      const lastScheduleReq = [...captured]
+        .reverse()
+        .find((req) => req.url === "/schedules/manage");
+      expect(lastScheduleReq?.params?.serviceUnitId).toBe("unit-1");
+    });
+
     // Pagination
     await user.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => {
@@ -342,7 +391,12 @@ describe("StaffSchedulesPage", () => {
       expect(lastScheduleReq?.params?.page).toBe(2);
     });
 
-    // Create slot
+    // Only active units appear in Create Slot unit selector
+    const unitSelect = screen.getByLabelText("Unit");
+    expect(within(unitSelect).getByText("Default")).toBeInTheDocument();
+    expect(within(unitSelect).queryByText("Inactive Bay")).toBeNull();
+
+    // Create slot sends serviceUnitId
     fireEvent.change(screen.getByLabelText("Capacity (optional)"), {
       target: { value: "15" },
     });
@@ -354,7 +408,8 @@ describe("StaffSchedulesPage", () => {
       );
       expect(postReq).toBeDefined();
       const body = parseBody(postReq?.data);
-      expect(body.serviceId).toBe("svc-1");
+      expect(body.serviceUnitId).toBe("unit-1");
+      expect("serviceId" in body).toBe(false);
       expect(body.startTime).toMatch(EXPLICIT_ISO_REGEX);
       expect(body.capacity).toBe(15);
       expect("endTime" in body).toBe(false);
@@ -509,5 +564,78 @@ describe("StaffSchedulesPage", () => {
     expect(await within(bookedEditPanel).findByRole("alert")).toHaveTextContent(
       "Cannot modify capacity when an exclusive booking exists",
     );
+  });
+
+  it("disables slot creation without active units and surfaces 409 SCHEDULE_OVERLAP", async () => {
+    const servicesWithNoActiveUnits: ServiceSummary[] = [
+      SERVICES[0],
+      {
+        ...SERVICES[1],
+        serviceUnits: [
+          {
+            ...SERVICES[1].serviceUnits[0],
+            isActive: false,
+          },
+        ],
+      },
+    ];
+
+    apiClient.defaults.adapter = async (config) => {
+      if (config.url === "/services/manage") {
+        return makeResponse(config, 200, {
+          data: servicesWithNoActiveUnits,
+          meta: { total: 2, page: 1, limit: 50, totalPages: 1 },
+        });
+      }
+      if (config.url === "/providers/manage") {
+        return makeResponse(config, 200, {
+          data: PROVIDERS,
+          meta: { total: 1, page: 1, limit: 50, totalPages: 1 },
+        });
+      }
+      if (config.url === "/schedules/manage" && config.method === "get") {
+        return makeResponse(config, 200, {
+          data: SCHEDULES,
+          meta: { total: 2, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      if (config.url === "/schedules" && config.method === "post") {
+        throw makeHttpError(config, 409, {
+          statusCode: 409,
+          code: "SCHEDULE_OVERLAP",
+          message:
+            "Schedule overlaps with an existing active slot for this unit",
+          details: [],
+        });
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    const user = userEvent.setup();
+    renderSchedulesPage(ROLE_PERMISSIONS.STAFF);
+
+    const emptyRow = await screen.findByTestId("schedule-row-sch-empty");
+    expect(within(emptyRow).getByText("Default")).toBeInTheDocument();
+
+    // Surface 409 SCHEDULE_OVERLAP on create
+    await user.click(screen.getByRole("button", { name: "Create slot" }));
+    const createPanel = screen.getByTestId("create-slot-panel");
+    expect(await within(createPanel).findByRole("alert")).toHaveTextContent(
+      "Schedule overlaps with an existing active slot for this unit",
+    );
+
+    // Selecting service with zero active units disables Create slot and shows notice
+    await user.selectOptions(
+      within(createPanel).getByLabelText("Service"),
+      "svc-2",
+    );
+    expect(
+      within(createPanel).getByText(
+        "No active units for this service. Add or activate a unit before opening slots.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(createPanel).getByRole("button", { name: "Create slot" }),
+    ).toBeDisabled();
   });
 });

@@ -3,7 +3,7 @@ import { IsInt, Max, Min, ValidateIf } from "class-validator";
 import { IsExplicitTimezoneIso8601 } from "../../../common/utils/dto.util";
 import { MAX_SERVICE_CAPACITY } from "../../services/dto/create-service.dto";
 
-/** Payload for mutable schedule fields; `serviceId` is excluded as immutable ownership. */
+/** Payload for mutable schedule fields; `serviceUnitId` and `serviceId` are excluded as immutable ownership. */
 export class UpdateScheduleDto {
   @ApiPropertyOptional({
     type: String,

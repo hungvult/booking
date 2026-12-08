@@ -13,6 +13,7 @@ import { BOOKING_SUMMARY_SELECT, BookingsService } from "./bookings.service";
 interface MockBookingsPrisma {
   schedule: {
     findUnique: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
+    findMany: jest.Mock<(...args: unknown[]) => Promise<unknown[]>>;
     update: jest.Mock<(...args: unknown[]) => Promise<unknown>>;
   };
   booking: {
@@ -33,8 +34,11 @@ const CUSTOMER_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_CUSTOMER_ID = "99999999-9999-4999-8999-999999999999";
 const STAFF_ID = "22222222-2222-4222-8222-222222222222";
 const SERVICE_ID = "33333333-3333-4333-8333-333333333333";
+const SERVICE_UNIT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SCHEDULE_ID = "44444444-4444-4444-8444-444444444444";
+const SCHEDULE_2_ID = "44444444-4444-4444-8444-444444444445";
 const BOOKING_ID = "55555555-5555-4555-8555-555555555555";
+const BOOKING_2_ID = "55555555-5555-4555-8555-555555555556";
 
 const BASE_NOW = new Date("2027-01-08T09:00:00.000Z");
 const SLOT_START = new Date("2027-01-10T09:00:00.000Z");
@@ -48,6 +52,7 @@ function makeLockedSchedule(overrides: Record<string, unknown> = {}) {
     capacity: 10,
     bookedCount: 2,
     isActive: true,
+    serviceUnit: { isActive: true },
     service: {
       id: SERVICE_ID,
       price: 150_000,
@@ -87,12 +92,18 @@ function makeBookingSummaryRow(
     },
     schedule: {
       id: SCHEDULE_ID,
+      serviceUnitId: SERVICE_UNIT_ID,
       serviceId: SERVICE_ID,
       startTime: SLOT_START,
       endTime: SLOT_END,
       capacity: 10,
       bookedCount: 4,
       isActive: true,
+      serviceUnit: {
+        id: SERVICE_UNIT_ID,
+        name: "Default",
+        isActive: true,
+      },
       service: {
         id: SERVICE_ID,
         name: "Morning Strength",
@@ -121,6 +132,7 @@ function createMockPrisma(): MockBookingsPrisma {
   const mock: MockBookingsPrisma = {
     schedule: {
       findUnique: jest.fn(async () => null),
+      findMany: jest.fn(async () => []),
       update: jest.fn(async () => ({})),
     },
     booking: {
@@ -181,6 +193,12 @@ describe("BookingsService", () => {
     expect("passwordHash" in BOOKING_SUMMARY_SELECT.customer.select).toBe(
       false,
     );
+    expect(BOOKING_SUMMARY_SELECT.schedule.select.serviceUnitId).toBe(true);
+    expect(BOOKING_SUMMARY_SELECT.schedule.select.serviceUnit.select).toEqual({
+      id: true,
+      name: true,
+      isActive: true,
+    });
     expect(BOOKING_SUMMARY_SELECT.schedule.select.service.select).toMatchObject(
       {
         id: true,
@@ -235,6 +253,7 @@ describe("BookingsService", () => {
           capacity: true,
           bookedCount: true,
           isActive: true,
+          serviceUnit: { select: { isActive: true } },
           service: {
             select: {
               id: true,
@@ -285,10 +304,11 @@ describe("BookingsService", () => {
       expect(mockPrisma.booking.create).not.toHaveBeenCalled();
     });
 
-    it("rejects inactive schedule, service, provider, and category in clear precedence order", async () => {
+    it("rejects inactive schedule, serviceUnit, service, provider, and category in clear precedence order", async () => {
       mockPrisma.schedule.findUnique.mockResolvedValueOnce(
         makeLockedSchedule({
           isActive: false,
+          serviceUnit: { isActive: false },
           service: {
             id: SERVICE_ID,
             price: 150_000,
@@ -308,6 +328,27 @@ describe("BookingsService", () => {
       mockPrisma.schedule.findUnique.mockResolvedValueOnce(
         makeLockedSchedule({
           isActive: true,
+          serviceUnit: { isActive: false },
+          service: {
+            id: SERVICE_ID,
+            price: 150_000,
+            bookingMode: BookingMode.SHARED_ONLY,
+            isActive: false,
+            provider: { isActive: false },
+            category: { isActive: false },
+          },
+        }),
+      );
+      await expectHttpErrorCode(
+        service.create(CUSTOMER_ID, { scheduleId: SCHEDULE_ID, quantity: 1 }),
+        BadRequestException,
+        "INACTIVE_SERVICE_UNIT",
+      );
+
+      mockPrisma.schedule.findUnique.mockResolvedValueOnce(
+        makeLockedSchedule({
+          isActive: true,
+          serviceUnit: { isActive: true },
           service: {
             id: SERVICE_ID,
             price: 150_000,
@@ -327,6 +368,7 @@ describe("BookingsService", () => {
       mockPrisma.schedule.findUnique.mockResolvedValueOnce(
         makeLockedSchedule({
           isActive: true,
+          serviceUnit: { isActive: true },
           service: {
             id: SERVICE_ID,
             price: 150_000,
@@ -346,6 +388,7 @@ describe("BookingsService", () => {
       mockPrisma.schedule.findUnique.mockResolvedValueOnce(
         makeLockedSchedule({
           isActive: true,
+          serviceUnit: { isActive: true },
           service: {
             id: SERVICE_ID,
             price: 150_000,
@@ -543,6 +586,199 @@ describe("BookingsService", () => {
 
       expect(mockPrisma.schedule.update).not.toHaveBeenCalled();
       expect(mockPrisma.booking.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("createBatch", () => {
+    it("rejects duplicate scheduleId entries case-insensitively with 400 DUPLICATE_SCHEDULE_IN_BATCH before transaction", async () => {
+      await expectHttpErrorCode(
+        service.createBatch(CUSTOMER_ID, {
+          items: [
+            { scheduleId: SCHEDULE_ID.toUpperCase(), quantity: 1 },
+            { scheduleId: SCHEDULE_ID.toLowerCase(), quantity: 2 },
+          ],
+        }),
+        BadRequestException,
+        "DUPLICATE_SCHEDULE_IN_BATCH",
+      );
+
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it("locks schedules in ascending UUID order, preserves input order, and sums totalAmount in BigInt", async () => {
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        { id: SCHEDULE_ID },
+        { id: SCHEDULE_2_ID },
+      ]);
+      mockPrisma.schedule.findMany.mockResolvedValueOnce([
+        makeLockedSchedule({
+          id: SCHEDULE_ID,
+          capacity: 5,
+          bookedCount: 0,
+          service: {
+            id: SERVICE_ID,
+            price: 1_200_000_000,
+            bookingMode: BookingMode.SHARED_ONLY,
+            isActive: true,
+            provider: { isActive: true },
+            category: { isActive: true },
+          },
+        }),
+        makeLockedSchedule({
+          id: SCHEDULE_2_ID,
+          capacity: 4,
+          bookedCount: 0,
+          service: {
+            id: SERVICE_ID,
+            price: 1_500_000_000,
+            bookingMode: BookingMode.EXCLUSIVE_ONLY,
+            isActive: true,
+            provider: { isActive: true },
+            category: { isActive: true },
+          },
+        }),
+      ]);
+      const row2 = makeBookingSummaryRow({
+        id: BOOKING_2_ID,
+        scheduleId: SCHEDULE_2_ID,
+        quantity: 1,
+        isExclusive: true,
+        reservedSeats: 4,
+        unitPrice: 1_500_000_000,
+        totalPrice: 1_500_000_000n,
+        schedule: {
+          ...makeBookingSummaryRow().schedule,
+          id: SCHEDULE_2_ID,
+          bookedCount: 4,
+        },
+      });
+      const row1 = makeBookingSummaryRow({
+        id: BOOKING_ID,
+        scheduleId: SCHEDULE_ID,
+        quantity: 2,
+        isExclusive: false,
+        reservedSeats: 2,
+        unitPrice: 1_200_000_000,
+        totalPrice: 2_400_000_000n,
+      });
+      mockPrisma.booking.create
+        .mockResolvedValueOnce(row2)
+        .mockResolvedValueOnce(row1);
+
+      const result = await service.createBatch(CUSTOMER_ID.toUpperCase(), {
+        items: [
+          { scheduleId: SCHEDULE_2_ID.toUpperCase(), quantity: 1 },
+          { scheduleId: SCHEDULE_ID.toUpperCase(), quantity: 2 },
+        ],
+      });
+
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+      const rawArgs = mockPrisma.$queryRaw.mock.calls[0] as unknown[];
+      const sqlText = (rawArgs[0] as readonly string[]).join("?");
+      expect(sqlText).toContain("SELECT id FROM schedules WHERE id = ANY(");
+      expect(sqlText).toContain("ORDER BY id ASC FOR UPDATE");
+      expect(rawArgs[1]).toEqual([SCHEDULE_ID, SCHEDULE_2_ID]);
+
+      const lockOrder = mockPrisma.$queryRaw.mock.invocationCallOrder[0];
+      const readOrder =
+        mockPrisma.schedule.findMany.mock.invocationCallOrder[0];
+      const firstUpdateOrder =
+        mockPrisma.schedule.update.mock.invocationCallOrder[0];
+      expect(lockOrder).toBeLessThan(readOrder);
+      expect(readOrder).toBeLessThan(firstUpdateOrder);
+
+      expect(mockPrisma.schedule.findMany).toHaveBeenCalledWith({
+        where: { id: { in: [SCHEDULE_ID, SCHEDULE_2_ID] } },
+        select: {
+          id: true,
+          startTime: true,
+          endTime: true,
+          capacity: true,
+          bookedCount: true,
+          isActive: true,
+          serviceUnit: { select: { isActive: true } },
+          service: {
+            select: {
+              id: true,
+              price: true,
+              bookingMode: true,
+              isActive: true,
+              provider: { select: { isActive: true } },
+              category: { select: { isActive: true } },
+            },
+          },
+        },
+      });
+
+      expect(result.bookings).toHaveLength(2);
+      expect(result.bookings[0].scheduleId).toBe(SCHEDULE_2_ID);
+      expect(result.bookings[1].scheduleId).toBe(SCHEDULE_ID);
+      expect(result.totalAmount).toBe(3_900_000_000);
+    });
+
+    it("throws 404 SCHEDULE_NOT_FOUND if any batch schedule is missing without mutating DB", async () => {
+      mockPrisma.$queryRaw.mockResolvedValueOnce([{ id: SCHEDULE_ID }]);
+      mockPrisma.schedule.findMany.mockResolvedValueOnce([
+        makeLockedSchedule({ id: SCHEDULE_ID }),
+      ]);
+
+      await expectHttpErrorCode(
+        service.createBatch(CUSTOMER_ID, {
+          items: [
+            { scheduleId: SCHEDULE_ID, quantity: 1 },
+            { scheduleId: SCHEDULE_2_ID, quantity: 1 },
+          ],
+        }),
+        NotFoundException,
+        "SCHEDULE_NOT_FOUND",
+      );
+
+      expect(mockPrisma.schedule.update).not.toHaveBeenCalled();
+      expect(mockPrisma.booking.create).not.toHaveBeenCalled();
+    });
+
+    it("evaluates now once after lock and rejects INACTIVE_SERVICE_UNIT or PAST_SCHEDULE in batch", async () => {
+      mockPrisma.$queryRaw.mockResolvedValueOnce([
+        { id: SCHEDULE_ID },
+        { id: SCHEDULE_2_ID },
+      ]);
+      mockPrisma.schedule.findMany.mockResolvedValueOnce([
+        makeLockedSchedule({ id: SCHEDULE_ID }),
+        makeLockedSchedule({
+          id: SCHEDULE_2_ID,
+          serviceUnit: { isActive: false },
+        }),
+      ]);
+      mockPrisma.booking.create.mockResolvedValueOnce(makeBookingSummaryRow());
+
+      await expectHttpErrorCode(
+        service.createBatch(CUSTOMER_ID, {
+          items: [
+            { scheduleId: SCHEDULE_ID, quantity: 1 },
+            { scheduleId: SCHEDULE_2_ID, quantity: 1 },
+          ],
+        }),
+        BadRequestException,
+        "INACTIVE_SERVICE_UNIT",
+      );
+
+      mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+        jest.setSystemTime(SLOT_START);
+        return [{ id: SCHEDULE_ID }];
+      });
+      mockPrisma.schedule.findMany.mockResolvedValueOnce([
+        makeLockedSchedule({ id: SCHEDULE_ID, startTime: SLOT_START }),
+      ]);
+
+      await expectHttpErrorCode(
+        service.createBatch(CUSTOMER_ID, {
+          items: [{ scheduleId: SCHEDULE_ID, quantity: 1 }],
+        }),
+        BadRequestException,
+        "PAST_SCHEDULE",
+      );
     });
   });
 

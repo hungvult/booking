@@ -23,16 +23,21 @@ import {
 } from "@nestjs/swagger";
 import { Public, RequirePermissions } from "../../common/auth/auth.decorators";
 import { UpdateCatalogStatusDto } from "../../common/dto/update-status.dto";
+import { CreateServiceUnitDto } from "./dto/create-service-unit.dto";
 import { CreateServiceDto } from "./dto/create-service.dto";
 import {
   ManageListServicesQueryDto,
   PublicListServicesQueryDto,
 } from "./dto/list-services-query.dto";
+import { ServiceAvailabilityQueryDto } from "./dto/service-availability-query.dto";
 import {
   PaginatedServicesResponseDto,
+  ServiceAvailabilityResponseDto,
   ServiceDetailDto,
   ServiceSummaryDto,
+  ServiceUnitSummaryDto,
 } from "./dto/services-response.dto";
+import { UpdateServiceUnitDto } from "./dto/update-service-unit.dto";
 import { UpdateServiceDto } from "./dto/update-service.dto";
 import { ServicesService } from "./services.service";
 
@@ -83,6 +88,86 @@ export class ServicesController {
     @Param("id", ParseUUIDPipe) id: string,
   ): Promise<ServiceDetailDto> {
     return this.servicesService.findPublicById(id);
+  }
+
+  @Public()
+  @Get(":id/availability")
+  @ApiOperation({
+    summary:
+      "Get active service units and upcoming slots within a bounded <= 8-day window",
+  })
+  @ApiParam({ name: "id", type: String, format: "uuid" })
+  @ApiOkResponse({ type: ServiceAvailabilityResponseDto })
+  @ApiBadRequestResponse({
+    description: "Invalid service ID or availability time range",
+  })
+  @ApiNotFoundResponse({ description: "Service not found" })
+  getPublicAvailability(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Query() query: ServiceAvailabilityQueryDto,
+  ): Promise<ServiceAvailabilityResponseDto> {
+    return this.servicesService.getPublicAvailability(id, query);
+  }
+
+  @ApiBearerAuth()
+  @RequirePermissions("service:manage")
+  @Post(":id/units")
+  @ApiOperation({ summary: "Create a ServiceUnit under a service" })
+  @ApiParam({ name: "id", type: String, format: "uuid" })
+  @ApiCreatedResponse({ type: ServiceUnitSummaryDto })
+  @ApiBadRequestResponse({ description: "Invalid service ID or unit payload" })
+  @ApiUnauthorizedResponse({ description: "Missing or invalid access token" })
+  @ApiForbiddenResponse({ description: "Missing service:manage permission" })
+  @ApiNotFoundResponse({ description: "Service not found" })
+  @ApiConflictResponse({
+    description: "A unit with this name already exists for this service",
+  })
+  createUnit(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: CreateServiceUnitDto,
+  ): Promise<ServiceUnitSummaryDto> {
+    return this.servicesService.createUnit(id, dto);
+  }
+
+  @ApiBearerAuth()
+  @RequirePermissions("service:manage")
+  @Patch(":id/units/:unitId")
+  @ApiOperation({ summary: "Rename a ServiceUnit under a service" })
+  @ApiParam({ name: "id", type: String, format: "uuid" })
+  @ApiParam({ name: "unitId", type: String, format: "uuid" })
+  @ApiOkResponse({ type: ServiceUnitSummaryDto })
+  @ApiBadRequestResponse({ description: "Invalid IDs or unit payload" })
+  @ApiUnauthorizedResponse({ description: "Missing or invalid access token" })
+  @ApiForbiddenResponse({ description: "Missing service:manage permission" })
+  @ApiNotFoundResponse({ description: "Service or service unit not found" })
+  @ApiConflictResponse({
+    description: "A unit with this name already exists for this service",
+  })
+  updateUnit(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("unitId", ParseUUIDPipe) unitId: string,
+    @Body() dto: UpdateServiceUnitDto,
+  ): Promise<ServiceUnitSummaryDto> {
+    return this.servicesService.updateUnit(id, unitId, dto);
+  }
+
+  @ApiBearerAuth()
+  @RequirePermissions("service:manage")
+  @Patch(":id/units/:unitId/status")
+  @ApiOperation({ summary: "Activate or soft-deactivate a ServiceUnit" })
+  @ApiParam({ name: "id", type: String, format: "uuid" })
+  @ApiParam({ name: "unitId", type: String, format: "uuid" })
+  @ApiOkResponse({ type: ServiceUnitSummaryDto })
+  @ApiBadRequestResponse({ description: "Invalid IDs or status payload" })
+  @ApiUnauthorizedResponse({ description: "Missing or invalid access token" })
+  @ApiForbiddenResponse({ description: "Missing service:manage permission" })
+  @ApiNotFoundResponse({ description: "Service or service unit not found" })
+  updateUnitStatus(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("unitId", ParseUUIDPipe) unitId: string,
+    @Body() dto: UpdateCatalogStatusDto,
+  ): Promise<ServiceUnitSummaryDto> {
+    return this.servicesService.updateUnitStatus(id, unitId, dto);
   }
 
   @ApiBearerAuth()

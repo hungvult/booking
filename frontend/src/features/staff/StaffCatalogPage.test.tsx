@@ -114,6 +114,16 @@ const SERVICES: ServiceSummary[] = [
       slug: "fitness",
       isActive: true,
     },
+    serviceUnits: [
+      {
+        id: "unit-1",
+        serviceId: "svc-1",
+        name: "Default",
+        isActive: true,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
   },
@@ -549,5 +559,144 @@ describe("StaffCatalogPage", () => {
       });
     });
     expect(await screen.findByText("Provider saved.")).toBeInTheDocument();
+  });
+
+  it("manages inline service units (create, rename, toggle status, and surface duplicate unit error)", async () => {
+    const captured: InternalAxiosRequestConfig[] = [];
+    let currentUnits = [...SERVICES[0].serviceUnits];
+
+    apiClient.defaults.adapter = async (config) => {
+      captured.push(config);
+      if (config.url === "/categories/manage") {
+        return makeResponse(config, 200, {
+          data: CATEGORIES,
+          meta: { total: 2, page: 1, limit: 50, totalPages: 1 },
+        });
+      }
+      if (config.url === "/providers/manage") {
+        return makeResponse(config, 200, {
+          data: PROVIDERS,
+          meta: { total: 1, page: 1, limit: 50, totalPages: 1 },
+        });
+      }
+      if (config.url === "/services/manage" && config.method === "get") {
+        return makeResponse(config, 200, {
+          data: [{ ...SERVICES[0], serviceUnits: currentUnits }],
+          meta: { total: 1, page: 1, limit: 10, totalPages: 1 },
+        });
+      }
+      if (config.url === "/services/svc-1/units" && config.method === "post") {
+        const body = parseBody(config.data);
+        if (body.name === "Duplicate") {
+          throw makeHttpError(config, 409, {
+            statusCode: 409,
+            code: "SERVICE_UNIT_ALREADY_EXISTS",
+            message: "A unit with this name already exists for this service",
+            details: [],
+          });
+        }
+        const created = {
+          id: "unit-2",
+          serviceId: "svc-1",
+          name: String(body.name),
+          isActive: true,
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        };
+        currentUnits = [...currentUnits, created];
+        return makeResponse(config, 201, created);
+      }
+      if (
+        config.url === "/services/svc-1/units/unit-1" &&
+        config.method === "patch"
+      ) {
+        const body = parseBody(config.data);
+        currentUnits = currentUnits.map((unit) =>
+          unit.id === "unit-1" ? { ...unit, name: String(body.name) } : unit,
+        );
+        return makeResponse(config, 200, currentUnits[0]);
+      }
+      if (
+        config.url === "/services/svc-1/units/unit-1/status" &&
+        config.method === "patch"
+      ) {
+        const body = parseBody(config.data);
+        currentUnits = currentUnits.map((unit) =>
+          unit.id === "unit-1"
+            ? { ...unit, isActive: Boolean(body.isActive) }
+            : unit,
+        );
+        return makeResponse(config, 200, currentUnits[0]);
+      }
+      throw makeHttpError(config, 404, {});
+    };
+
+    const user = userEvent.setup();
+    renderCatalogPage(ROLE_PERMISSIONS.STAFF);
+
+    expect(await screen.findByText("Morning Strength")).toBeInTheDocument();
+    const unitsToggle = screen.getByRole("button", { name: "Units (1)" });
+    await user.click(unitsToggle);
+
+    const unitsRow = screen.getByTestId("service-units-row-svc-1");
+    expect(within(unitsRow).getByText("Default")).toBeInTheDocument();
+
+    // Create unit
+    fireEvent.change(
+      within(unitsRow).getByLabelText("New unit name for Morning Strength"),
+      { target: { value: "Court 1" } },
+    );
+    await user.click(
+      within(unitsRow).getByRole("button", { name: "Add unit" }),
+    );
+
+    expect(await screen.findByText("Unit created.")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Units (2)" }),
+    ).toBeInTheDocument();
+    const refreshedUnitsRow = screen.getByTestId("service-units-row-svc-1");
+    expect(within(refreshedUnitsRow).getByText("Court 1")).toBeInTheDocument();
+
+    // Duplicate unit surfaces ApiErrorBanner
+    fireEvent.change(
+      within(refreshedUnitsRow).getByLabelText(
+        "New unit name for Morning Strength",
+      ),
+      { target: { value: "Duplicate" } },
+    );
+    await user.click(
+      within(refreshedUnitsRow).getByRole("button", { name: "Add unit" }),
+    );
+    expect(
+      await within(refreshedUnitsRow).findByRole("alert"),
+    ).toHaveTextContent(
+      "A unit with this name already exists for this service",
+    );
+
+    // Rename unit
+    await user.click(
+      within(refreshedUnitsRow).getByRole("button", { name: "Rename Default" }),
+    );
+    fireEvent.change(
+      within(refreshedUnitsRow).getByLabelText("Rename unit Default"),
+      { target: { value: "Studio A" } },
+    );
+    await user.click(
+      within(refreshedUnitsRow).getByRole("button", { name: "Save" }),
+    );
+    expect(await screen.findByText("Unit renamed.")).toBeInTheDocument();
+
+    const renamedUnitsRow = await screen.findByTestId(
+      "service-units-row-svc-1",
+    );
+    expect(within(renamedUnitsRow).getByText("Studio A")).toBeInTheDocument();
+
+    // Toggle unit status
+    await user.click(
+      within(renamedUnitsRow).getByRole("button", {
+        name: "Deactivate Studio A",
+      }),
+    );
+    expect(await screen.findByText("Unit deactivated.")).toBeInTheDocument();
   });
 });

@@ -582,6 +582,9 @@ export function StaffBookingsPage() {
                           {booking.schedule.service.name}
                         </dd>
                         <dd className="text-[13px] text-[var(--ink-muted)]">
+                          {booking.schedule.serviceUnit.name}
+                        </dd>
+                        <dd className="text-[13px] text-[var(--ink-muted)]">
                           {booking.schedule.service.provider.name}
                         </dd>
                       </div>

@@ -1,15 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { ServiceUpcomingSchedule } from "./catalogTypes";
+import type { ServiceUnitRef, ServiceUpcomingSchedule } from "./catalogTypes";
 import {
+  buildInitialBatchSelectionItem,
+  buildLocalWeekDays,
   calculateBookingPreview,
   canBuyoutSchedule,
   clampBookingQuantity,
+  computeBatchSummary,
+  getLocalDayKey,
+  getLocalDayPeriod,
   getMaxQuantityForSlot,
   getScheduleBlockReason,
+  groupDaySlotsByUnitAndPeriod,
   isScheduleBookable,
   isServiceAvailable,
   isWithinCancellationFeeWindow,
+  pruneAndClampBatchItems,
   sortSchedulesByStartTime,
+  updateBatchItem,
 } from "./serviceBookingUtils";
 
 const NOW_MS = Date.parse("2027-01-10T08:00:00.000Z");
@@ -19,6 +27,7 @@ function makeSlot(
 ): ServiceUpcomingSchedule {
   return {
     id: "sch-1",
+    serviceUnitId: "unit-1",
     startTime: "2027-01-12T09:00:00.000Z",
     endTime: "2027-01-12T10:00:00.000Z",
     capacity: 6,
@@ -286,5 +295,153 @@ describe("serviceBookingUtils", () => {
     expect(preview.isBookable).toBe(false);
     expect(preview.canBuyout).toBe(false);
     expect(preview.blockReason).toBe("Service is currently unavailable");
+  });
+
+  it("builds 7 local week days, computes local day keys and day periods (<12, 12-17, >=18)", () => {
+    const refLocal = new Date(2027, 0, 10, 14, 30, 0, 0);
+    const week0 = buildLocalWeekDays(0, refLocal.getTime());
+    expect(week0).toHaveLength(7);
+    expect(week0[0].dayKey).toBe("2027-01-10");
+    expect(week0[0].label).toBe("Today");
+    expect(week0[6].dayKey).toBe("2027-01-16");
+
+    const week1 = buildLocalWeekDays(1, refLocal.getTime());
+    expect(week1[0].dayKey).toBe("2027-01-17");
+    expect(week1[0].label).not.toBe("Today");
+
+    const morningLocal = new Date(2027, 0, 10, 11, 59, 0, 0).toISOString();
+    const afternoonStartLocal = new Date(
+      2027,
+      0,
+      10,
+      12,
+      0,
+      0,
+      0,
+    ).toISOString();
+    const afternoonEndLocal = new Date(2027, 0, 10, 17, 59, 0, 0).toISOString();
+    const eveningLocal = new Date(2027, 0, 10, 18, 0, 0, 0).toISOString();
+
+    expect(getLocalDayKey(morningLocal)).toBe("2027-01-10");
+    expect(getLocalDayPeriod(morningLocal)).toBe("MORNING");
+    expect(getLocalDayPeriod(afternoonStartLocal)).toBe("AFTERNOON");
+    expect(getLocalDayPeriod(afternoonEndLocal)).toBe("AFTERNOON");
+    expect(getLocalDayPeriod(eveningLocal)).toBe("EVENING");
+  });
+
+  it("groups day slots by ServiceUnit and period in chronological order", () => {
+    const units: ServiceUnitRef[] = [
+      { id: "unit-1", name: "Court 1", isActive: true },
+      { id: "unit-2", name: "Court 2", isActive: true },
+    ];
+    const t09 = new Date(2027, 0, 10, 9, 0, 0, 0).toISOString();
+    const t08 = new Date(2027, 0, 10, 8, 0, 0, 0).toISOString();
+    const t14 = new Date(2027, 0, 10, 14, 0, 0, 0).toISOString();
+    const t19 = new Date(2027, 0, 10, 19, 0, 0, 0).toISOString();
+
+    const rows = groupDaySlotsByUnitAndPeriod(units, [
+      makeSlot({ id: "s-9", serviceUnitId: "unit-1", startTime: t09 }),
+      makeSlot({ id: "s-8", serviceUnitId: "unit-1", startTime: t08 }),
+      makeSlot({ id: "s-19", serviceUnitId: "unit-2", startTime: t19 }),
+      makeSlot({ id: "s-14", serviceUnitId: "unit-1", startTime: t14 }),
+    ]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0].unit.id).toBe("unit-1");
+    expect(rows[0].periods.MORNING.map((s) => s.id)).toEqual(["s-8", "s-9"]);
+    expect(rows[0].periods.AFTERNOON.map((s) => s.id)).toEqual(["s-14"]);
+    expect(rows[0].periods.EVENING).toEqual([]);
+
+    expect(rows[1].unit.id).toBe("unit-2");
+    expect(rows[1].periods.MORNING).toEqual([]);
+    expect(rows[1].periods.EVENING.map((s) => s.id)).toEqual(["s-19"]);
+  });
+
+  it("manages batch selection items, clamping, totals, and 24h fee window counts", () => {
+    const soonSlot = makeSlot({
+      id: "sch-soon",
+      serviceUnitId: "unit-1",
+      startTime: "2027-01-10T18:00:00.000Z",
+      endTime: "2027-01-10T19:00:00.000Z",
+      capacity: 4,
+      bookedCount: 0,
+      remainingSeats: 4,
+    });
+    const laterSlot = makeSlot({
+      id: "sch-later",
+      serviceUnitId: "unit-2",
+      startTime: "2027-01-12T10:00:00.000Z",
+      endTime: "2027-01-12T11:00:00.000Z",
+      capacity: 4,
+      bookedCount: 1,
+      remainingSeats: 3,
+    });
+
+    const slotMap = new Map<string, ServiceUpcomingSchedule>([
+      [soonSlot.id, soonSlot],
+      [laterSlot.id, laterSlot],
+    ]);
+
+    let items = [
+      buildInitialBatchSelectionItem(soonSlot, "BOTH"),
+      buildInitialBatchSelectionItem(laterSlot, "BOTH"),
+    ];
+
+    items = updateBatchItem(
+      items,
+      "sch-soon",
+      { buyoutSelected: true, quantity: 2 },
+      slotMap,
+      "BOTH",
+    );
+    items = updateBatchItem(
+      items,
+      "sch-later",
+      { buyoutSelected: true, quantity: 10 },
+      slotMap,
+      "BOTH",
+    );
+
+    const summary = computeBatchSummary({
+      items,
+      slotMap,
+      unitPrice: 200000,
+      bookingMode: "BOTH",
+      nowMs: NOW_MS,
+      isServiceBookable: true,
+    });
+
+    expect(summary.within24hCount).toBe(1);
+    expect(summary.totalReservedSeats).toBe(4 + 3);
+    expect(summary.totalAmount).toBe(4 * 200000 + 3 * 200000);
+    expect(summary.requestItems).toEqual([
+      { scheduleId: "sch-soon", quantity: 2, isExclusive: true },
+      { scheduleId: "sch-later", quantity: 3, isExclusive: false },
+    ]);
+
+    const refreshedSlotMap = new Map<string, ServiceUpcomingSchedule>([
+      [
+        "sch-later",
+        makeSlot({
+          id: "sch-later",
+          serviceUnitId: "unit-2",
+          startTime: "2027-01-12T10:00:00.000Z",
+          endTime: "2027-01-12T11:00:00.000Z",
+          capacity: 4,
+          bookedCount: 2,
+          remainingSeats: 2,
+        }),
+      ],
+    ]);
+    const pruned = pruneAndClampBatchItems(
+      items,
+      refreshedSlotMap,
+      "BOTH",
+      NOW_MS,
+      true,
+    );
+    expect(pruned).toEqual([
+      { scheduleId: "sch-later", quantity: 2, buyoutSelected: false },
+    ]);
   });
 });

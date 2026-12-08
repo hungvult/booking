@@ -83,8 +83,8 @@ booking/
   - Overbooking a schedule slot under concurrent booking requests.
   - Exposing another customer's bookings or permitting unauthorized actions.
   - Falling below `60%` unit-test coverage on backend services.
-- **Bookable Entities (`PROVIDER` / `CATEGORY` 1:N `SERVICE` 1:N `SCHEDULE` 1:N
-  `BOOKING`)**:
+- **Bookable Entities (`PROVIDER` / `CATEGORY` 1:N `SERVICE` 1:N `SERVICE_UNIT`
+  1:N `SCHEDULE` 1:N `BOOKING`)**:
   - `Provider`: Vendor or facility with unique name, optional contact info, and
     active status; owns zero or more services.
   - `Category`: Service classification with unique `name`, unique `slug`
@@ -94,15 +94,25 @@ booking/
     with name (unique per provider), optional description, `duration_minutes`
     (`> 0`, session length for catalog display and default schedule duration;
     edits apply to newly created schedules only), unit `price` (integer VND),
-    default `capacity` (`>= 1`), `booking_mode`, and active status.
+    default `capacity` (`>= 1`), `booking_mode`, and active status. Service
+    creation provisions a default active `ServiceUnit` (`"Default"`) in the same
+    transaction so new services remain immediately schedulable.
+  - `ServiceUnit`: Discrete operational space or asset (court, studio, suite, or
+    pod) belonging to one `Service`, with `name` (unique case-insensitively per
+    service, max `120` characters) and active status.
   - `Schedule`: Pre-created discrete time window (`start_time`–`end_time`)
-    belonging to one `Service`, with `capacity` (`>= 1`, defaulting from
-    `Service.capacity`), `booked_count` (`0..capacity`), and `is_active`.
-    Availability state is derived: `DISABLED` if inactive, `FULL` if
-    `booked_count = capacity`, otherwise `OPEN`.
+    belonging to one `ServiceUnit` (and via composite foreign key to its parent
+    `Service`), with `capacity` (`>= 1`, defaulting from `Service.capacity`),
+    `booked_count` (`0..capacity`), and `is_active`. Availability state is
+    derived: `DISABLED` if inactive, `FULL` if `booked_count = capacity`,
+    otherwise `OPEN`.
   - `Booking`: Reservation linking one `CUSTOMER` and one `Schedule` (uniquely
-    resolving `Service` and `Provider`), with requested `quantity` (`>= 1`),
-    `is_exclusive`, `reserved_seats`, and snapshotted VND pricing.
+    resolving `ServiceUnit`, `Service`, and `Provider`), with requested
+    `quantity` (`>= 1`), `is_exclusive`, `reserved_seats`, and snapshotted VND
+    pricing. Both single-slot (`POST /api/v1/bookings`) and all-or-nothing
+    multi-slot batch (`POST /api/v1/bookings/batch`, max `20` unique slots)
+    creation persist independent `1:1` `Booking -> Schedule` rows so per-slot
+    lifecycle and cancellation rules stay uniform.
 - **Booking Modes & Exclusivity (`Service.booking_mode` +
   `Booking.is_exclusive`)**:
   - **`SHARED_ONLY`** (e.g., `Gym theo buổi`): Shared seat bookings only. Reject
@@ -117,13 +127,16 @@ booking/
     `1 <= quantity <= capacity`, reserves full `capacity`, buyout pricing
     `total_price = unit_price * capacity`).
 - **Overbooking Prevention**:
-  - Booking creation requires an active, upcoming `Schedule`
-    (`start_time > now`), active `Category`, `Service`, and `Provider`, and
-    sufficient capacity for the selected booking mode; otherwise reject (`409`
-    for capacity conflicts, `400` for past or inactive targets).
+  - Booking creation (single and batch) requires an active, upcoming `Schedule`
+    (`start_time > now`), active `ServiceUnit`, `Service`, `Provider`, and
+    `Category`, and sufficient capacity for each slot's booking mode; otherwise
+    reject (`409` for capacity conflicts, `400` for past/inactive targets or
+    duplicate `scheduleId` entries in a batch).
   - Seat reservation on creation (`PENDING`) and release on rejection or
     cancellation execute atomically so concurrent requests can never exceed
-    `Schedule.capacity`.
+    `Schedule.capacity`. Multi-slot batches lock unique target `Schedule` rows
+    in ascending UUID order (`ORDER BY id ASC FOR UPDATE`) inside one
+    transaction to guarantee all-or-nothing atomicity and deadlock freedom.
 - **Schedule & Catalog Mutation Rules**:
   - **Deactivation (`is_active = false`)**: Blocks _new_ bookings only; existing
     bookings remain intact and can still be processed by `STAFF`/`ADMIN` (or
@@ -135,14 +148,20 @@ booking/
   - **Service `booking_mode` Edits**: Apply to new bookings only; existing
     bookings remain consistent via snapshotted `is_exclusive` and
     `reserved_seats`.
-  - **Immutable Ownership**: `Service.provider_id` and `Schedule.service_id`
-    cannot be changed after creation (deactivate the old record and create a new
-    one instead); `Service.category_id` remains editable.
-  - **Schedule Overlap & Default Duration**: Parallel overlapping schedules
-    under the same `Service` are allowed (e.g., multiple rooms or courts). When
-    `end_time` is omitted on creation, it defaults to
-    `start_time + service.duration_minutes`; explicit `end_time > start_time` is
-    accepted.
+  - **Immutable Ownership**: `Service.provider_id`, `ServiceUnit.service_id`,
+    `Schedule.service_unit_id`, and `Schedule.service_id` cannot be changed
+    after creation (deactivate the old record and create a new one instead);
+    `Service.category_id` remains editable.
+  - **Schedule Overlap & Default Duration**: Parallel overlapping active
+    schedules are allowed across distinct `ServiceUnit` records under the same
+    `Service`, whereas overlapping half-open time windows
+    `[start_time, end_time)` within the same active `ServiceUnit` are forbidden
+    by PostgreSQL `EXCLUDE USING gist` (`409 SCHEDULE_OVERLAP` on create, time
+    edit, or reactivation). Soft-deactivated (`is_active = false`) slots do not
+    block active slots; reactivating a slot requires an active `ServiceUnit`
+    (`400 INACTIVE_SERVICE_UNIT`). When `end_time` is omitted on creation, it
+    defaults to `start_time + service.duration_minutes`; explicit
+    `end_time > start_time` is accepted.
 - **Cancellation Policy (Fixed System-Wide Rules)**:
   - Customer cancels `PENDING`: `0%` fee.
   - Customer cancels `CONFIRMED` `>= 24 hours` before `start_time`: `0%` fee.
@@ -180,14 +199,17 @@ stateDiagram-v2
 - **`CUSTOMER`**:
   - Register, login, refresh session, logout, and view own profile.
   - Browse, search, and filter active services (keyword, category, price range,
-    provider, `booking_mode`); view service details and upcoming slots with
-    remaining capacity (`capacity - booked_count`).
-  - Create shared or exclusive bookings without exceeding remaining capacity.
+    provider, `booking_mode`); view service details, active `ServiceUnit` slots
+    across bounded 7-day availability windows, and remaining capacity (`capacity
+    - booked_count`).
+  - Create single or atomic multi-slot batch shared/exclusive bookings without
+    exceeding remaining capacity.
   - View personal booking history (filterable by status and date).
   - Cancel own `PENDING` or `CONFIRMED` bookings subject to the fee policy.
 - **`STAFF`**:
-  - Manage providers, categories, services, and discrete service schedules (CRUD
-    and enable/disable).
+  - Manage providers, categories, services, `ServiceUnit` records, and discrete
+    unit-scoped schedules (CRUD, enable/disable, and non-overlapping
+    validation).
   - View all bookings and process state transitions (`confirm`, `reject`,
     `cancel`, `complete`).
   - View operational reports (detailed specification deferred).
@@ -227,11 +249,11 @@ target `Schedule` to guarantee zero overbooking.
 
 ### 4.2 Logical Entity Relationship Diagram
 
-This diagram defines the target V1 domain model across all 7 entities. Schema
+This diagram defines the target V1 domain model across all 8 entities. Schema
 migrations roll out incrementally by feature:
 
 1. **Auth & Users**: `USER`, `REFRESH_TOKEN`
-2. **Catalog**: `PROVIDER`, `CATEGORY`, `SERVICE`
+2. **Catalog**: `PROVIDER`, `CATEGORY`, `SERVICE`, `SERVICE_UNIT`
 3. **Scheduling & Booking**: `SCHEDULE`, `BOOKING`
 
 ```mermaid
@@ -242,7 +264,9 @@ erDiagram
   USER |o--o{ BOOKING : cancels
   PROVIDER ||--o{ SERVICE : offers
   CATEGORY ||--o{ SERVICE : categorizes
-  SERVICE ||--o{ SCHEDULE : has
+  SERVICE ||--o{ SERVICE_UNIT : contains
+  SERVICE ||--o{ SCHEDULE : scopes
+  SERVICE_UNIT ||--o{ SCHEDULE : hosts
   SCHEDULE ||--o{ BOOKING : "reserved by"
 
   USER {
@@ -288,8 +312,16 @@ erDiagram
     boolean is_active
   }
 
+  SERVICE_UNIT {
+    id id PK
+    id service_id FK
+    string name "unique per service"
+    boolean is_active
+  }
+
   SCHEDULE {
     id id PK
+    id service_unit_id FK
     id service_id FK
     datetime start_time
     datetime end_time "> start_time"
@@ -324,10 +356,14 @@ erDiagram
   - `BookingStatus`: `PENDING | CONFIRMED | REJECTED | CANCELLED | COMPLETED`
 - **Data Integrity Rules**:
   - **Uniqueness (case-insensitive)**: `User.email`, `Category.name`,
-    `Category.slug`, `Provider.name`, and `(Service.provider_id, name)`.
-  - **Domain Bounds**: Numeric, seat-capacity, pricing, and time bounds follow
-    the business rules in Section 3.1 and Logical ERD annotations in Section
-    4.2.
+    `Category.slug`, `Provider.name`, `(Service.provider_id, name)`, and
+    `(ServiceUnit.service_id, name)`.
+  - **Domain Bounds & Overlap**: Numeric, seat-capacity, pricing, and time
+    bounds follow Section 3.1 and Section 4.2. `Schedule` enforces composite
+    parent consistency
+    `(service_unit_id, service_id) -> ServiceUnit(id, service_id)` and prevents
+    overlapping active slots on the same unit via PostgreSQL
+    `EXCLUDE USING gist (service_unit_id WITH =, tstzrange(start_time, end_time, '[)') WITH &&) WHERE (is_active = true)`.
   - **Actor Attribution**: `processed_by_id` records the last `STAFF`/`ADMIN`
     who confirmed, rejected, or completed the booking (`null` while `PENDING` or
     when customer-cancelled from `PENDING`). `cancelled_by_id` and
@@ -337,7 +373,7 @@ erDiagram
     `cancellation_fee`), `is_exclusive`, and `reserved_seats` are immutable
     snapshots independent of later `Service` or `Schedule` edits.
   - **Soft Deactivation**: Referenced catalog/schedule entities (`Category`,
-    `Provider`, `Service`, `Schedule`) use soft deactivation
+    `Provider`, `Service`, `ServiceUnit`, `Schedule`) use soft deactivation
     (`is_active = false`) rather than hard deletion.
   - **Physical Boundary**: Passwords and refresh tokens are never stored in
     plaintext; all timestamps represent UTC. Technical storage columns (hashes,
@@ -468,8 +504,9 @@ erDiagram
   </tbody>
 </table>
 
-- **Domain Endpoints** (Categories, Providers, Services, Schedules, Bookings,
-  Reports): Defined per feature issue in subsequent iterations.
+- **Domain Endpoints** (Categories, Providers, Services, ServiceUnits,
+  Schedules, Bookings, Reports): Defined per feature issue and documented in
+  Swagger `/api/docs`.
 
 ### 4.5 Delivery & Acceptance Criteria
 

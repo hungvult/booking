@@ -6,7 +6,7 @@ import { MAX_SERVICE_CAPACITY } from "../../services/dto/create-service.dto";
 export class CreateScheduleDto {
   @ApiProperty({ format: "uuid" })
   @IsUUID()
-  serviceId!: string;
+  serviceUnitId!: string;
 
   @ApiProperty({
     type: String,

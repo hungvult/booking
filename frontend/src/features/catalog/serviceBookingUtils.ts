@@ -1,6 +1,59 @@
-import type { BookingMode, ServiceUpcomingSchedule } from "./catalogTypes";
+import type { CreateBookingRequest } from "../bookings/bookingTypes";
+import type {
+  BookingMode,
+  ServiceUnitRef,
+  ServiceUpcomingSchedule,
+} from "./catalogTypes";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+export const MAX_BATCH_SLOTS = 20;
+
+export const DAY_PERIODS = ["MORNING", "AFTERNOON", "EVENING"] as const;
+export type DayPeriod = (typeof DAY_PERIODS)[number];
+
+const weekdayShortFormatter = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+});
+
+const monthDayFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+});
+
+export interface LocalWeekDay {
+  dayKey: string;
+  label: string;
+  shortDate: string;
+  startIso: string;
+  endIso: string;
+}
+
+export interface UnitPeriodMatrixRow {
+  unit: ServiceUnitRef;
+  periods: Record<DayPeriod, ServiceUpcomingSchedule[]>;
+}
+
+export interface BatchSelectionItem {
+  scheduleId: string;
+  quantity: number;
+  buyoutSelected: boolean;
+}
+
+export interface ResolvedBatchItem {
+  item: BatchSelectionItem;
+  slot: ServiceUpcomingSchedule;
+  preview: BookingPreviewSummary;
+  within24h: boolean;
+}
+
+export interface BatchSummary {
+  resolvedItems: ResolvedBatchItem[];
+  totalAmount: number;
+  totalReservedSeats: number;
+  within24hCount: number;
+  hasInvalidItems: boolean;
+  requestItems: CreateBookingRequest[];
+}
 
 export interface BookingPreviewInput {
   unitPrice: number;
@@ -210,5 +263,264 @@ export function calculateBookingPreview({
     maxQuantity,
     reservedSeats,
     totalPrice,
+  };
+}
+
+function padTwo(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Returns `YYYY-MM-DD` in the client's local timezone, or `""` for invalid dates. */
+export function getLocalDayKey(isoOrDate: Date | string): string {
+  const date = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return `${date.getFullYear()}-${padTwo(date.getMonth() + 1)}-${padTwo(date.getDate())}`;
+}
+
+/** Builds 7 consecutive local calendar days starting at `today + weekOffset * 7` days. */
+export function buildLocalWeekDays(
+  weekOffset: number,
+  nowMs = Date.now(),
+): LocalWeekDay[] {
+  const anchor = new Date(nowMs);
+  const baseYear = anchor.getFullYear();
+  const baseMonth = anchor.getMonth();
+  const baseDate = anchor.getDate() + weekOffset * 7;
+
+  const days: LocalWeekDay[] = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const start = new Date(baseYear, baseMonth, baseDate + offset, 0, 0, 0, 0);
+    const end = new Date(
+      baseYear,
+      baseMonth,
+      baseDate + offset,
+      23,
+      59,
+      59,
+      999,
+    );
+    days.push({
+      dayKey: getLocalDayKey(start),
+      label:
+        weekOffset === 0 && offset === 0
+          ? "Today"
+          : weekdayShortFormatter.format(start),
+      shortDate: monthDayFormatter.format(start),
+      startIso: start.toISOString(),
+      endIso: end.toISOString(),
+    });
+  }
+  return days;
+}
+
+/** Classifies a timestamp into Morning (<12:00), Afternoon (12:00-17:59), or Evening (>=18:00) local time. */
+export function getLocalDayPeriod(startTimeIso: string): DayPeriod {
+  const date = new Date(startTimeIso);
+  if (Number.isNaN(date.getTime())) {
+    return "MORNING";
+  }
+  const hour = date.getHours();
+  if (hour < 12) {
+    return "MORNING";
+  }
+  if (hour < 18) {
+    return "AFTERNOON";
+  }
+  return "EVENING";
+}
+
+/** Groups a single day's slots into ServiceUnit rows x 3 local day periods in chronological order. */
+export function groupDaySlotsByUnitAndPeriod(
+  units: readonly ServiceUnitRef[],
+  daySlots: readonly ServiceUpcomingSchedule[],
+): UnitPeriodMatrixRow[] {
+  const sorted = sortSchedulesByStartTime(daySlots);
+  const rowsByUnitId = new Map<string, UnitPeriodMatrixRow>();
+
+  for (const unit of units) {
+    rowsByUnitId.set(unit.id, {
+      unit,
+      periods: {
+        MORNING: [],
+        AFTERNOON: [],
+        EVENING: [],
+      },
+    });
+  }
+
+  for (const slot of sorted) {
+    let row = rowsByUnitId.get(slot.serviceUnitId);
+    if (!row) {
+      row = {
+        unit: {
+          id: slot.serviceUnitId,
+          name: "Unit",
+          isActive: true,
+        },
+        periods: {
+          MORNING: [],
+          AFTERNOON: [],
+          EVENING: [],
+        },
+      };
+      rowsByUnitId.set(slot.serviceUnitId, row);
+    }
+    row.periods[getLocalDayPeriod(slot.startTime)].push(slot);
+  }
+
+  return Array.from(rowsByUnitId.values());
+}
+
+/** Builds the initial selection state when adding a slot to the batch tray. */
+export function buildInitialBatchSelectionItem(
+  slot: ServiceUpcomingSchedule,
+  bookingMode: BookingMode,
+): BatchSelectionItem {
+  return {
+    scheduleId: slot.id,
+    quantity: 1,
+    buyoutSelected: bookingMode === "EXCLUSIVE_ONLY",
+  };
+}
+
+/** Updates a selected batch item and clamps its quantity against slot capacity/remaining seats. */
+export function updateBatchItem(
+  items: readonly BatchSelectionItem[],
+  scheduleId: string,
+  patch: Partial<Pick<BatchSelectionItem, "quantity" | "buyoutSelected">>,
+  slotMap: ReadonlyMap<string, ServiceUpcomingSchedule>,
+  bookingMode: BookingMode,
+): BatchSelectionItem[] {
+  const slot = slotMap.get(scheduleId);
+  return items.map((item) => {
+    if (item.scheduleId !== scheduleId) {
+      return item;
+    }
+    const nextBuyout = patch.buyoutSelected ?? item.buyoutSelected;
+    const rawQty = patch.quantity ?? item.quantity;
+    if (!slot) {
+      return {
+        ...item,
+        buyoutSelected: nextBuyout,
+        quantity: Math.max(1, Math.trunc(rawQty || 1)),
+      };
+    }
+    const effectiveBuyout =
+      bookingMode === "EXCLUSIVE_ONLY"
+        ? true
+        : bookingMode === "BOTH"
+          ? nextBuyout && slot.bookedCount === 0
+          : false;
+    const maxQty = getMaxQuantityForSlot(slot, bookingMode, effectiveBuyout);
+    return {
+      ...item,
+      buyoutSelected: effectiveBuyout,
+      quantity: clampBookingQuantity(rawQty, maxQty),
+    };
+  });
+}
+
+/** Prunes unavailable/missing slots and clamps remaining items after availability refreshes. */
+export function pruneAndClampBatchItems(
+  items: readonly BatchSelectionItem[],
+  slotMap: ReadonlyMap<string, ServiceUpcomingSchedule>,
+  bookingMode: BookingMode,
+  nowMs = Date.now(),
+  isServiceBookable = true,
+): BatchSelectionItem[] {
+  const next: BatchSelectionItem[] = [];
+  for (const item of items) {
+    const slot = slotMap.get(item.scheduleId);
+    if (
+      !slot ||
+      !isScheduleBookable(slot, bookingMode, nowMs, isServiceBookable)
+    ) {
+      continue;
+    }
+    const effectiveBuyout =
+      bookingMode === "EXCLUSIVE_ONLY"
+        ? true
+        : bookingMode === "BOTH"
+          ? item.buyoutSelected && slot.bookedCount === 0
+          : false;
+    const maxQty = getMaxQuantityForSlot(slot, bookingMode, effectiveBuyout);
+    next.push({
+      scheduleId: item.scheduleId,
+      buyoutSelected: effectiveBuyout,
+      quantity: clampBookingQuantity(item.quantity, maxQty),
+    });
+  }
+  return next;
+}
+
+/** Computes aggregated batch totals, per-slot previews, and 24-hour fee window counts. */
+export function computeBatchSummary({
+  items,
+  slotMap,
+  unitPrice,
+  bookingMode,
+  nowMs = Date.now(),
+  isServiceBookable = true,
+}: {
+  items: readonly BatchSelectionItem[];
+  slotMap: ReadonlyMap<string, ServiceUpcomingSchedule>;
+  unitPrice: number;
+  bookingMode: BookingMode;
+  nowMs?: number;
+  isServiceBookable?: boolean;
+}): BatchSummary {
+  const resolvedItems: ResolvedBatchItem[] = [];
+  let totalAmount = 0;
+  let totalReservedSeats = 0;
+  let within24hCount = 0;
+  let hasInvalidItems = false;
+  const requestItems: CreateBookingRequest[] = [];
+
+  for (const item of items) {
+    const slot = slotMap.get(item.scheduleId);
+    if (!slot) {
+      hasInvalidItems = true;
+      continue;
+    }
+    const preview = calculateBookingPreview({
+      unitPrice,
+      bookingMode,
+      slot,
+      quantity: item.quantity,
+      buyoutSelected: item.buyoutSelected,
+      nowMs,
+      isServiceBookable,
+    });
+    if (!preview.isBookable) {
+      hasInvalidItems = true;
+    }
+    const within24h = isWithinCancellationFeeWindow(slot.startTime, nowMs);
+    if (within24h) {
+      within24hCount += 1;
+    }
+    totalAmount += preview.totalPrice;
+    totalReservedSeats += preview.reservedSeats;
+    resolvedItems.push({
+      item,
+      slot,
+      preview,
+      within24h,
+    });
+    requestItems.push({
+      scheduleId: slot.id,
+      quantity: preview.quantity,
+      isExclusive: preview.isExclusive,
+    });
+  }
+
+  return {
+    resolvedItems,
+    totalAmount,
+    totalReservedSeats,
+    within24hCount,
+    hasInvalidItems,
+    requestItems,
   };
 }

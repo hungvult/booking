@@ -81,12 +81,18 @@ function makeBooking(overrides: Partial<BookingSummary> = {}): BookingSummary {
     ...overrides,
     schedule: {
       id: "sch-1",
+      serviceUnitId: "unit-1",
       serviceId: "svc-1",
       startTime,
       endTime,
       capacity: 6,
       bookedCount: 2,
       isActive: true,
+      serviceUnit: {
+        id: "unit-1",
+        name: "Studio A",
+        isActive: true,
+      },
       ...overrides.schedule,
       service: {
         id: "svc-1",
@@ -177,12 +183,18 @@ describe("CustomerBookingsPage", () => {
         cancelledAt: "2027-01-06T10:00:00.000Z",
         schedule: {
           id: "sch-2",
+          serviceUnitId: "unit-2",
           serviceId: "svc-2",
           startTime: "2027-01-12T08:00:00.000Z",
           endTime: "2027-01-12T09:00:00.000Z",
           capacity: 4,
           bookedCount: 0,
           isActive: true,
+          serviceUnit: {
+            id: "unit-2",
+            name: "Court 1",
+            isActive: true,
+          },
           service: {
             id: "svc-2",
             name: "Private Court",
@@ -420,12 +432,18 @@ describe("CustomerBookingsPage", () => {
                 status: "CONFIRMED",
                 schedule: {
                   id: "sch-fresh",
+                  serviceUnitId: "unit-1",
                   serviceId: "svc-fresh",
                   startTime: "2027-01-20T10:00:00.000Z",
                   endTime: "2027-01-20T11:00:00.000Z",
                   capacity: 4,
                   bookedCount: 1,
                   isActive: true,
+                  serviceUnit: {
+                    id: "unit-1",
+                    name: "Studio A",
+                    isActive: true,
+                  },
                   service: {
                     id: "svc-fresh",
                     name: "Confirmed Pilates",
@@ -509,12 +527,18 @@ describe("CustomerBookingsPage", () => {
       reservedSeats: 1,
       schedule: {
         id: "sch-late",
+        serviceUnitId: "unit-1",
         serviceId: "svc-1",
         startTime: "2027-01-10T12:00:00.000Z",
         endTime: "2027-01-10T13:00:00.000Z",
         capacity: 4,
         bookedCount: 1,
         isActive: true,
+        serviceUnit: {
+          id: "unit-1",
+          name: "Studio A",
+          isActive: true,
+        },
         service: {
           id: "svc-1",
           name: "Evening Breathwork",
@@ -590,12 +614,18 @@ describe("CustomerBookingsPage", () => {
       status: "PENDING",
       schedule: {
         id: "sch-imm",
+        serviceUnitId: "unit-1",
         serviceId: "svc-1",
         startTime: "2027-01-10T12:00:00.000Z",
         endTime: "2027-01-10T13:00:00.000Z",
         capacity: 4,
         bookedCount: 1,
         isActive: true,
+        serviceUnit: {
+          id: "unit-1",
+          name: "Studio A",
+          isActive: true,
+        },
         service: {
           id: "svc-1",
           name: "Noon Stretch",

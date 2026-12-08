@@ -359,4 +359,131 @@ describe("PostgreSQL Bookings Concurrency & READ COMMITTED Races", () => {
       await assertScheduleSeatInvariant(prisma, slot.id, 0);
     }
   });
+
+  it("serializes concurrent opposing-order [B, A] vs [A, B] batch bookings without deadlocks or invariant drift", async () => {
+    const customers = await createPgUsers(
+      prisma,
+      passwordHash,
+      Role.CUSTOMER,
+      8,
+    );
+    const seededA = await seedPgServiceAndSlot(prisma, {
+      slugSuffix: "batch-a",
+      bookingMode: BookingMode.SHARED_ONLY,
+      price: 150_000,
+      capacity: 4,
+      startOffsetHours: 48,
+    });
+    const seededB = await seedPgServiceAndSlot(prisma, {
+      slugSuffix: "batch-b",
+      bookingMode: BookingMode.SHARED_ONLY,
+      price: 200_000,
+      capacity: 4,
+      startOffsetHours: 48,
+    });
+
+    const [slotSmall, slotLarge] =
+      seededA.slot.id.localeCompare(seededB.slot.id) < 0
+        ? [seededA.slot, seededB.slot]
+        : [seededB.slot, seededA.slot];
+
+    const outcomes = await Promise.allSettled(
+      customers.map((customer, idx) =>
+        bookingsService.createBatch(customer.id, {
+          items:
+            idx % 2 === 0
+              ? [
+                  { scheduleId: slotLarge.id, quantity: 1 },
+                  { scheduleId: slotSmall.id, quantity: 1 },
+                ]
+              : [
+                  { scheduleId: slotSmall.id, quantity: 1 },
+                  { scheduleId: slotLarge.id, quantity: 1 },
+                ],
+        }),
+      ),
+    );
+
+    const { fulfilled, rejected } = partitionOutcomes(outcomes, 4, 4);
+    assertAllRejectedWithCode(rejected, "INSUFFICIENT_CAPACITY");
+
+    for (let i = 0; i < fulfilled.length; i++) {
+      expect(fulfilled[i].value.totalAmount).toBe(350_000);
+      expect(fulfilled[i].value.bookings).toHaveLength(2);
+    }
+
+    await assertScheduleSeatInvariant(prisma, slotSmall.id, 4);
+    await assertScheduleSeatInvariant(prisma, slotLarge.id, 4);
+  });
+
+  it("rolls back the entire batch transaction when the 2nd item fails capacity or exclusivity checks", async () => {
+    const [customer1, customer2] = await createPgUsers(
+      prisma,
+      passwordHash,
+      Role.CUSTOMER,
+      2,
+    );
+    const slot1 = (
+      await seedPgServiceAndSlot(prisma, {
+        slugSuffix: "rollback-1",
+        bookingMode: BookingMode.SHARED_ONLY,
+        price: 150_000,
+        capacity: 5,
+        startOffsetHours: 48,
+      })
+    ).slot;
+    const slot2 = (
+      await seedPgServiceAndSlot(prisma, {
+        slugSuffix: "rollback-2",
+        bookingMode: BookingMode.BOTH,
+        price: 250_000,
+        capacity: 3,
+        startOffsetHours: 48,
+      })
+    ).slot;
+
+    // 1. Capacity overflow on 2nd item rolls back 1st item's bookedCount
+    await expect(
+      bookingsService.createBatch(customer1.id, {
+        items: [
+          { scheduleId: slot1.id, quantity: 2 },
+          { scheduleId: slot2.id, quantity: 4 },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: "INSUFFICIENT_CAPACITY" },
+    });
+
+    await assertScheduleSeatInvariant(prisma, slot1.id, 0);
+    await assertScheduleSeatInvariant(prisma, slot2.id, 0);
+    expect(
+      await prisma.booking.count({ where: { scheduleId: slot1.id } }),
+    ).toBe(0);
+
+    // 2. Exclusivity conflict (SLOT_NOT_EMPTY) on 2nd item rolls back 1st item
+    await bookingsService.create(customer2.id, {
+      scheduleId: slot2.id,
+      quantity: 1,
+      isExclusive: false,
+    });
+
+    await expect(
+      bookingsService.createBatch(customer1.id, {
+        items: [
+          { scheduleId: slot1.id, quantity: 3 },
+          { scheduleId: slot2.id, quantity: 1, isExclusive: true },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: "SLOT_NOT_EMPTY" },
+    });
+
+    await assertScheduleSeatInvariant(prisma, slot1.id, 0);
+    await assertScheduleSeatInvariant(prisma, slot2.id, 1);
+    expect(
+      await prisma.booking.count({ where: { scheduleId: slot1.id } }),
+    ).toBe(0);
+  });
 });

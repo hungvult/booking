@@ -73,7 +73,7 @@ describe("SchedulesController", () => {
     await controller.listManage({ page: 1, limit: 10, isActive: true });
     await controller.findPublicById("44444444-4444-4444-8444-444444444444");
     await controller.create({
-      serviceId: "33333333-3333-4333-8333-333333333333",
+      serviceUnitId: "55555555-5555-4555-8555-555555555555",
       startTime: "2027-01-10T09:00:00.000Z",
     });
     await controller.update("44444444-4444-4444-8444-444444444444", {

@@ -54,12 +54,18 @@ export interface BookingSummaryRow {
   };
   schedule: {
     id: string;
+    serviceUnitId: string;
     serviceId: string;
     startTime: Date;
     endTime: Date;
     capacity: number;
     bookedCount: number;
     isActive: boolean;
+    serviceUnit: {
+      id: string;
+      name: string;
+      isActive: boolean;
+    };
     service: {
       id: string;
       name: string;
@@ -302,12 +308,18 @@ export function mapBookingToSummaryDto(
     },
     schedule: {
       id: row.schedule.id,
+      serviceUnitId: row.schedule.serviceUnitId,
       serviceId: row.schedule.serviceId,
       startTime: row.schedule.startTime,
       endTime: row.schedule.endTime,
       capacity: row.schedule.capacity,
       bookedCount: row.schedule.bookedCount,
       isActive: row.schedule.isActive,
+      serviceUnit: {
+        id: row.schedule.serviceUnit.id,
+        name: row.schedule.serviceUnit.name,
+        isActive: row.schedule.serviceUnit.isActive,
+      },
       service: {
         id: row.schedule.service.id,
         name: row.schedule.service.name,
